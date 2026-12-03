@@ -1,7 +1,6 @@
 /* Persistent state in the stock EEPROM format (see docs/stock_spec.md), so stock and this
- * firmware share settings, memories and calibration. Read-only for now.
- * Deviation from stock: the preamp is one global setting (stock keeps it per VFO/band),
- * stored in our own block so the stock layout stays untouched. */
+ * firmware share settings, memories and calibration. The preamp is per VFO / band as stock
+ * (VFO flags bit0). */
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
@@ -93,7 +92,6 @@ extern workparams_t wp;
  * (marked by SEEK). */
 extern uint8_t fm_channels[NUM_FM_CHANNELS];
 extern vfo_t band_slots[NUM_BAND_SLOTS];
-extern bool preamp;
 /* Own setting FILT: RX/TX audio high cut per mode group, 100 Hz units (SSB / DATA / AM 20..60,
  * NFM 20..30: wider audio no longer fits the 16 kHz channel at 2.5 kHz deviation). */
 enum { FILT_SSB, FILT_DATA, FILT_AM, FILT_NFM, FILT_COUNT };
@@ -144,7 +142,7 @@ int settings_save_settings(void);
 int settings_save_param2(void);
 int settings_save_workparams(void);     /* + band slots, as stock does at power-off */
 int settings_save_fm_channels(void);
-int settings_save_own(void);            /* our block: preamp, SSB filter, page, zoom */
+int settings_save_own(void);            /* our block: SSB filter, page, zoom, ... */
 /* Next valid memory from `ch` in direction dir (0 = only `ch` itself), stock 0x08032634.
  * Returns the channel or -1. */
 int memory_find(int ch, int dir);

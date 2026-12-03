@@ -19,7 +19,7 @@
  *   WFM (page 5 F1, stock 0x08033990): broadcast FM 87..108 MHz on the FM chip, see fm_key()
  *   dialogs: MW / MC (QUIT = F1, SAVE / CLR = F4, tune encoder = channel), VER, message box,
  *            setting editor (stock 0x080313a0: QUIT = F1, SAVE = F4 or tune push)
- * Deviations from stock: the preamp is global, not per VFO/band; NFM (RX + TX) is enabled. */
+ * Deviations from stock: NFM (RX + TX) is enabled. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -251,7 +251,7 @@ static void apply_volume(void)
 
 static void apply_preamp(void)
 {
-    GPIOC->BSRR = preamp ? 1u << 9 : 1u << (9 + 16);
+    GPIOC->BSRR = cur()->flags & 1 ? 1u << 9 : 1u << (9 + 16);
     GPIOC->MODER = (GPIOC->MODER & ~(3u << 18)) | (1u << 18);
 }
 
@@ -367,6 +367,7 @@ static void apply_freq(void)
 
 static void apply_all(void)
 {
+    apply_preamp();
     apply_mode();
 }
 
@@ -596,12 +597,12 @@ void radio_copy_vfo(void)
 
 bool radio_preamp(void)
 {
-    return preamp;
+    return (cur()->flags & 1) != 0;
 }
 
 void radio_set_preamp(bool on)
 {
-    preamp = on;
+    cur()->flags = on ? cur()->flags | 1 : cur()->flags & ~1u;
     apply_preamp();
     dirty = true;
 }
@@ -1687,7 +1688,7 @@ static void menu_value(const mitem_t *it, char *v, size_t n)
         return;
     }
     switch (it->kind) {
-    case MI_PREAMP: snprintf(v, n, preamp ? "ON" : "OFF"); break;
+    case MI_PREAMP: snprintf(v, n, cur()->flags & 1 ? "ON" : "OFF"); break;
     case MI_QSK: snprintf(v, n, wp.flags & WP_FLAG_QSK ? "ON" : "OFF"); break;
     case MI_BEEP: snprintf(v, n, wp.flags & WP_FLAG_BEEP ? "ON" : "OFF"); break;
     case MI_BANDS: snprintf(v, n, wp.flags & WP_FLAG_FULLBAND ? "FULL" : "HAM"); break;
@@ -1825,7 +1826,7 @@ static void menu_activate(void)
     }
     switch (it->kind) {
     case MI_PREAMP:
-        preamp = !preamp;
+        cur()->flags ^= 1;
         apply_preamp();
         break;
     case MI_QSK:
@@ -2260,7 +2261,7 @@ static void draw(void)
     lcd_text_f(&font8, 26, 1, mode_names[v->mode < MODE_COUNT ? v->mode : 0], false);
     if (wp.flags & 0x80)                /* PB0 (volume push), stock 0x0802fd3c */
         lcd_bitmap(&icon_x14, 14, 1);
-    if (state == UI_MC ? (v->flags & 1) : preamp)
+    if (v->flags & 1)
         lcd_bitmap(&icon_x50, 50, 1);
     if (wp.flags & WP_FLAG_LOCK)
         lcd_bitmap(&icon_x63, 63, 1);
@@ -2382,7 +2383,7 @@ static void handle_key(int ev)
         wp.flags ^= WP_FLAG_LOCK;
     } else if (code == KEY_MODE) {
         if (lng) {
-            preamp = !preamp;
+            cur()->flags ^= 1;
             apply_preamp();
         } else {
             int m = cur()->mode;
@@ -2589,7 +2590,7 @@ void radio_poll(void)
         return;
     }
 
-    bool fresh = spectrum_poll(cur()->mode, disp_mode, preamp, scope_zoom / 10.0f, txing);
+    bool fresh = spectrum_poll(cur()->mode, disp_mode, cur()->flags & 1, scope_zoom / 10.0f, txing);
     squelch_poll(fresh, now);
     cwdec_poll(now);
     if (dirty || (fresh && now - last_draw >= 40) || now - last_draw >= 200) {

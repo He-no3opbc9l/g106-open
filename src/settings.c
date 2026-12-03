@@ -17,7 +17,6 @@ param2_t param2;
 vfo_t memories[NUM_MEMORIES];
 vfo_t band_slots[NUM_BAND_SLOTS];
 uint8_t fm_channels[NUM_FM_CHANNELS];
-bool preamp;
 
 /* Ham bands used for slot numbering (stock table 0x08038b3c). */
 static const uint32_t ham[10][2] = {
@@ -152,7 +151,7 @@ int settings_save_param2(void)
                                        (+ noise reduction in word 8) */
 typedef struct {
     uint32_t magic;
-    uint8_t preamp;
+    uint8_t preamp;             /* unused (was the global preamp; now stock per VFO / band, flags bit0) */
     uint8_t ssb_filter_hi;      /* FILT SSB, 100 Hz units (v1..v4: one filter for all modes, 18..60) */
     uint8_t page;               /* soft-key page incl. our pages (stock only knows 0..4) */
     uint8_t scope_zoom;         /* scope zoom x10, 10..30 */
@@ -201,7 +200,7 @@ uint8_t nr_level = NR_LEVEL_DEFAULT;
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICC, preamp, filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICC, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
@@ -339,7 +338,7 @@ int settings_load(void)
     CLAMP(wp.dsp_opt, 0, 2);
     mic_gain = param2.mic_gain;
 
-    /* Global preamp: our own block, else start from the stock per-VFO flag. */
+    /* Own block at 0x1F00. The preamp stays per VFO / band as stock (flags bit0). */
     own_block_t own;
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
@@ -398,13 +397,10 @@ int settings_load(void)
         }
     }
     if (own_ok) {
-        preamp = own.preamp & 1;
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;
         scope_zoom = own.scope_zoom >= 10 && own.scope_zoom <= 30 ? own.scope_zoom : 10;
         if (own.page == 5 && wp.page == 4)
             wp.page = own.page;                 /* our page 6 survives power cycles */
-    } else {
-        preamp = wp.vfo[wp.cur_vfo].flags & 1;
     }
     return ok ? 0 : -1;
 }

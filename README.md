@@ -77,7 +77,6 @@ Deliberate differences from stock:
 | CONTRAST | LCD contrast (SETTINGS menu) |
 | TX IQ CAL | SETTINGS > CAL (stock: hidden SYSTEM CAL menu, CAT `1D 01`, which also opens it here): carrier null TXI / TXQ as stock, plus TX I/Q amplitude / phase per band (stock keeps this table but never applies it); F2 transmits without modulation (carrier rows) or a 1 kHz tone (AMP / PHASE rows), BAND-/BAND+ = step, F3 = clear, BACK asks "SAVE CHANGES?" (NO restores the old values) |
 | FREQ CAL | reference crystal correction ±50 ppm in 0.01 ppm steps (SETTINGS > CAL; stock has none) |
-| Preamp | global, not per VFO/band |
 | TX switching | 10 ms relay delay + 10 ms ramps, no band limits |
 | AM TX | own: the same voice processing as SSB (FILT AM, LOW CUT, mic EQ, COMP, limiter), modulation ≤ ~94 %, own carrier level (SETTINGS > TX > AM DRIVE 1..20, default 6): the stock AM (carrier ≈ 50 on this scale) saturates the PA and sounds hoarse; power LOW / MID / HIGH = −8 / −4 / 0 dB |
 | NFM TX | speech compressor always on (≥ +20 dB) + limiter (±2.5 kHz) |

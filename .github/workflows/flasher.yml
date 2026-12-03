@@ -1,0 +1,27 @@
+# After a successful firmware build (push to main or a v* tag) ask the web flasher
+# (He-no3opbc9l/xg-flasher) to rebuild its Pages now, so the new nightly / release shows up at once
+# instead of waiting for its hourly cron (GitHub runs that one late or skips it).
+# It runs on workflow_run, i.e. after the build run has finished: the flasher only lists runs that
+# completed successfully and have their artifacts uploaded.
+# Needs the secret FLASHER_DISPATCH_TOKEN: a fine-grained token for xg-flasher with
+# "Actions: Read and write". Without it the job does nothing.
+name: Update web flasher
+
+on:
+  workflow_run:
+    workflows: ["Build firmware"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Trigger xg-flasher Pages
+      env:
+        GH_TOKEN: ${{ secrets.FLASHER_DISPATCH_TOKEN }}
+      run: |
+        if [ -z "$GH_TOKEN" ]; then echo "no FLASHER_DISPATCH_TOKEN, skipped"; exit 0; fi
+        gh workflow run pages.yml -R He-no3opbc9l/xg-flasher --ref main

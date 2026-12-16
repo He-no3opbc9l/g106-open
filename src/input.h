@@ -34,12 +34,14 @@ enum { ENC_TUNE, ENC_AUX, ENC_COUNT };
 #define KEY_LONG          0x4000
 #define KEY_CODE(ev)      ((ev) & 0x0FFF)
 #define LONG_PRESS_MS     1000
+#define TUNE_LONG_PRESS_MS 500          /* own: tuning encoder push (step cursor left) */
 
 void input_init(void);
 void input_tick_1ms(void);              /* call from SysTick */
 int input_encoder_delta(int enc);       /* detents since last call */
 int input_key_event(void);              /* -1 if none, else code | KEY_SHORT/KEY_LONG */
-uint16_t input_keys_down(void);         /* current debounced key bitmap */
+uint16_t input_keys_down(void);         /* keys held now, stock code (0 = none) */
+void input_flush(void);                 /* drop pending events, ignore keys held until released */
 uint32_t input_raw_misc(void);          /* unknown inputs, see input.c */
 
 #endif

@@ -1,6 +1,6 @@
 /* Persistent state in the stock EEPROM format (see docs/stock_spec.md), so stock and this
- * firmware share settings, memories and calibration. The preamp is per VFO / band as stock
- * (VFO flags bit0). */
+ * firmware share settings, memories and calibration. Own settings live in a separate block at
+ * 0x1F00 so the stock layout stays untouched. */
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
@@ -98,6 +98,7 @@ enum { FILT_SSB, FILT_DATA, FILT_AM, FILT_NFM, FILT_COUNT };
 extern uint8_t filt_hi[FILT_COUNT];
 extern uint8_t scope_zoom;              /* own setting: scope zoom x10, 10..30 */
 extern uint8_t mic_eq[3];               /* own setting: mic EQ low/mid/high, dB + 12 (0..24) */
+extern uint8_t rx_eq[3];                /* own setting (v13): RX EQ low/mid/high, dB + 12 (0..24) */
 extern uint8_t comp_level;              /* own setting: speech compressor 0 (off)..10 */
 extern uint8_t mic_gain;                /* own setting: MICPGA 0..60 (0.5 dB), stock MG <= 30 */
 extern uint8_t agc_mode;                /* own setting: AGC_OFF..AGC_HARD (audio.h) */
@@ -127,6 +128,11 @@ extern uint8_t cw_dec_level;
 #define NR_LEVEL_DEFAULT 5
 extern uint8_t nr_on;
 extern uint8_t nr_level;
+/* Own: UI language (own block v14). */
+enum { LANG_EN, LANG_RU, LANG_COUNT };
+extern uint8_t ui_lang;
+/* Own: AM TX chain AM_TX_OWN / AM_TX_G90 / AM_TX_G106 (audio.h), own block v15. */
+extern uint8_t am_tx_type;
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);
@@ -142,7 +148,9 @@ int settings_save_settings(void);
 int settings_save_param2(void);
 int settings_save_workparams(void);     /* + band slots, as stock does at power-off */
 int settings_save_fm_channels(void);
-int settings_save_own(void);            /* our block: SSB filter, page, zoom, ... */
+int settings_save_own(void);            /* our block: filters, page, zoom, EQ, NR, ... */
+/* Stock FACTORY RESET + own block (FREQ CAL and language kept); <0 on EEPROM error. */
+int settings_factory_reset(void);
 /* Next valid memory from `ch` in direction dir (0 = only `ch` itself), stock 0x08032634.
  * Returns the channel or -1. */
 int memory_find(int ch, int dir);

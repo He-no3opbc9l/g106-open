@@ -21,7 +21,7 @@ static uint32_t nan_frames;
 #define REF_RISE   0.025f
 #define REF_FALL   0.065f
 #define REF_OFFSET 6.0f
-static const float scale[3] = {0.6f, 0.88f, 1.36f};
+static const float scale[3] = {0.6f, 0.88f, 1.04f};
 
 void spectrum_init(void)
 {
@@ -57,11 +57,12 @@ static void fft(float *x)
             }
 }
 
-/* Passband bins of each mode for the S-meter (stock 0x0802d404); L-D / U-D use the whole span. */
+/* Passband bins of each mode for the S-meter (stock 0x0802d404); L-D / U-D use the whole span.
+ * CW / CWR exclude DC/hum bins 512..514 (stock 512..529 / 495..512) and cover 500..1000 Hz tones. */
 static void passband(int mode, int *lo, int *hi)
 {
     static const int16_t pb[MODE_COUNT][2] = {
-        {454, 506}, {0, 1023}, {518, 570}, {0, 1023}, {512, 529}, {495, 512}, {384, 639}, {448, 575},
+        {454, 506}, {0, 1023}, {518, 570}, {0, 1023}, {515, 535}, {489, 509}, {384, 639}, {448, 575},
     };
     *lo = pb[mode][0];
     *hi = pb[mode][1];
@@ -83,16 +84,27 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx)
     if (!audio_spectrum_ready())
         return false;
 
-    for (int i = 0; i < N; i++) {
-        frame[2 * i] *= window[i];
-        frame[2 * i + 1] *= window[i];
-    }
     for (int i = 0; i < 2 * N; i++)
         if (!isfinite(frame[i])) {              /* never let one bad frame poison ref_db */
             nan_frames++;
             audio_spectrum_capture(frame, N);
             return false;
         }
+    /* In RX, drop the frame's residual complex DC before windowing so it does not leak through
+     * the Hann sidelobes into the centre bins (in TX, CW / AM carriers sit right at DC). */
+    float mi = 0, mq = 0;
+    if (!tx) {
+        for (int i = 0; i < N; i++) {
+            mi += frame[2 * i];
+            mq += frame[2 * i + 1];
+        }
+        mi *= 1.0f / N;
+        mq *= 1.0f / N;
+    }
+    for (int i = 0; i < N; i++) {
+        frame[2 * i] = (frame[2 * i] - mi) * window[i];
+        frame[2 * i + 1] = (frame[2 * i + 1] - mq) * window[i];
+    }
     fft(frame);
     /* Our raw I/Q spectrum is inverted (USB appears at negative bins): mirror so that the index
      * grows with RF frequency, DC at 512, like stock. */
@@ -101,6 +113,8 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx)
         float re = frame[2 * src], im = frame[2 * src + 1];
         spec[k] = sqrtf(re * re + im * im);
     }
+    if (!tx)
+        spec[N / 2] = 0.5f * (spec[N / 2 - 1] + spec[N / 2 + 1]);
     audio_spectrum_capture(frame, N);           /* re-arm while we draw */
 
     int lo, hi;

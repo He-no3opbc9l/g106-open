@@ -149,9 +149,12 @@ int settings_save_param2(void)
 #define OWN_MAGICB  0x42504F47u     /* "GOPB": v11, CRC over 7 words (+ SSB squelch, squelch on/off in pad4) */
 #define OWN_MAGICC  0x43504F47u     /* "GOPC": v12, 64 bytes (two EEPROM pages), CRC over 15 words
                                        (+ noise reduction in word 8) */
+#define OWN_MAGICD  0x44504F47u     /* "GOPD": v13, 64 bytes, CRC over 15 words (+ RX EQ in word 9) */
+#define OWN_MAGICE  0x45504F47u     /* "GOPE": v14, 64 bytes, CRC over 15 words (+ UI language in word 9) */
+#define OWN_MAGICF  0x46504F47u     /* "GOPF": v15, 64 bytes, CRC over 15 words (+ AM TX type in word 10) */
 typedef struct {
     uint32_t magic;
-    uint8_t preamp;             /* unused (was the global preamp; now stock per VFO / band, flags bit0) */
+    uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
     uint8_t ssb_filter_hi;      /* FILT SSB, 100 Hz units (v1..v4: one filter for all modes, 18..60) */
     uint8_t page;               /* soft-key page incl. our pages (stock only knows 0..4) */
     uint8_t scope_zoom;         /* scope zoom x10, 10..30 */
@@ -174,37 +177,70 @@ typedef struct {
     uint8_t nr_on;              /* v12: noise reduction 0 off / 1 on */
     uint8_t nr_level;           /* v12: 1..NR_LEVEL_MAX */
     uint8_t pad12[2];
-    uint32_t rsv[6];            /* free for later versions, 0 */
-    uint32_t crc;               /* v12: word 15 */
+    uint8_t rx_eq[3];           /* v13: RX EQ low / mid / high, dB + 12 (0..24) */
+    uint8_t lang;               /* v14: UI language (LANG_EN / LANG_RU) */
+    uint8_t am_tx;              /* v15: AM TX chain (AM_TX_OWN / AM_TX_G90 / AM_TX_G106) */
+    uint8_t pad15[3];
+    uint32_t rsv[4];            /* free for later versions, 0 */
+    uint32_t crc;               /* v12+: word 15 */
 } own_block_t;
 _Static_assert(sizeof(own_block_t) == 64, "own block = two EEPROM pages");
 _Static_assert(__builtin_offsetof(own_block_t, crc_v11) == 28, "v1..v11 layout");
 
-uint8_t filt_hi[FILT_COUNT] = {27, 30, 40, 30};
-uint8_t scope_zoom = 10;
-uint8_t mic_eq[3] = {12, 12, 12};
+/* Own settings: defaults in own_defaults() (boot and factory reset). */
+uint8_t filt_hi[FILT_COUNT];
+uint8_t scope_zoom;
+uint8_t mic_eq[3];
+uint8_t rx_eq[3];
 uint8_t comp_level;
-uint8_t mic_gain = 20;
-uint8_t agc_mode = AGC_HARD;
-uint8_t nfm_sql = 9;
+uint8_t mic_gain;
+uint8_t agc_mode;
+uint8_t nfm_sql;
 uint8_t ssb_sql;
-uint8_t sql_on = 1;
-uint8_t lcd_contrast_lvl = CONTRAST_STOCK;
-uint8_t am_drive = AM_DRIVE_DEFAULT;
+uint8_t sql_on;
+uint8_t lcd_contrast_lvl;
+uint8_t am_drive;
 int16_t freq_cal;
-int16_t low_cut_hz = 20;
+int16_t low_cut_hz;
 uint8_t cw_dec;
 uint8_t cw_dec_level;
 uint8_t nr_on;
-uint8_t nr_level = NR_LEVEL_DEFAULT;
+uint8_t nr_level;
+uint8_t ui_lang;
+uint8_t am_tx_type;
+
+static void own_defaults(void)
+{
+    static const uint8_t filt[FILT_COUNT] = {27, 30, 40, 30};
+    memcpy(filt_hi, filt, sizeof filt_hi);
+    scope_zoom = 10;
+    memset(mic_eq, 12, sizeof mic_eq);
+    memset(rx_eq, 12, sizeof rx_eq);
+    comp_level = 0;
+    mic_gain = 20;
+    agc_mode = AGC_HARD;
+    nfm_sql = 9;
+    ssb_sql = 0;
+    sql_on = 1;
+    lcd_contrast_lvl = CONTRAST_STOCK;
+    am_drive = AM_DRIVE_DEFAULT;
+    freq_cal = 0;
+    low_cut_hz = 20;
+    cw_dec = 0;
+    cw_dec_level = 0;
+    nr_on = 0;
+    nr_level = NR_LEVEL_DEFAULT;
+    ui_lang = LANG_EN;
+    am_tx_type = AM_TX_OWN;
+}
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICC, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICF, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
-                       nr_on, nr_level, {0, 0}, {0}, 0};
+                       nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, {0}, {0}, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
 }
@@ -265,8 +301,24 @@ static void workparams_defaults(void)
     wp.digit[2] = 4;
 }
 
+/* Stock settings defaults (boot 0x0803458c / factory reset): the CW / scope fields only, the TX
+ * IQ calibration (+0x10..) is left alone as stock does on FACTORY RESET. */
+static void stock_settings_defaults(void)
+{
+    stock_settings.cw_tone = 800;
+    stock_settings.qsk_time = 100;
+    stock_settings.cw_ratio = 2;
+    stock_settings.cw_filter = 0;
+    stock_settings.unk08 = 1;
+    stock_settings.disp = 0;
+    stock_settings.key_speed = 20;
+    stock_settings.key_mode = 0;
+    stock_settings.iambic = 1;
+}
+
 int settings_load(void)
 {
+    own_defaults();
     int ok = ee_read(EE_WORKPARAMS, &wp, sizeof wp) == 0 &&
              crc_words(&wp, 11) == wp.crc;
     if (!ok)
@@ -311,14 +363,8 @@ int settings_load(void)
 
     if (ee_read(0x0540, &stock_settings, sizeof stock_settings) < 0 ||
         crc_words(&stock_settings, 16) != stock_settings.crc) {
-        /* stock defaults (boot 0x0803458c) */
         memset(&stock_settings, 0, sizeof stock_settings);
-        stock_settings.cw_tone = 800;
-        stock_settings.qsk_time = 100;
-        stock_settings.cw_ratio = 2;
-        stock_settings.unk08 = 1;
-        stock_settings.key_speed = 20;
-        stock_settings.iambic = 1;
+        stock_settings_defaults();
     }
     #define CLAMP(v, lo, hi) ((v) = (v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
     CLAMP(stock_settings.cw_tone, 500, 1000);
@@ -338,12 +384,15 @@ int settings_load(void)
     CLAMP(wp.dsp_opt, 0, 2);
     mic_gain = param2.mic_gain;
 
-    /* Own block at 0x1F00. The preamp stays per VFO / band as stock (flags bit0). */
+    /* Own block at 0x1F00 (filters, zoom, EQ, NR, ...). Preamp stays per VFO / band as stock. */
     own_block_t own;
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v12 = own.magic == OWN_MAGICC && crc_words(&own, 15) == ow[15];
+        bool v15 = own.magic == OWN_MAGICF && crc_words(&own, 15) == ow[15];
+        bool v14 = v15 || (own.magic == OWN_MAGICE && crc_words(&own, 15) == ow[15]);
+        bool v13 = v14 || (own.magic == OWN_MAGICD && crc_words(&own, 15) == ow[15]);
+        bool v12 = v13 || (own.magic == OWN_MAGICC && crc_words(&own, 15) == ow[15]);
         bool v11 = v12 || (own.magic == OWN_MAGICB && crc_words(&own, 7) == ow[7]);
         bool v10 = v11 || (own.magic == OWN_MAGICA && crc_words(&own, 7) == ow[7]);
         bool v9 = v10 || (own.magic == OWN_MAGIC9 && crc_words(&own, 6) == ow[6]);
@@ -395,6 +444,14 @@ int settings_load(void)
             nr_on = own.nr_on & 1;
             nr_level = own.nr_level >= 1 && own.nr_level <= NR_LEVEL_MAX ? own.nr_level : NR_LEVEL_DEFAULT;
         }
+        if (v13) {
+            for (int k = 0; k < 3; k++)
+                rx_eq[k] = own.rx_eq[k] <= 24 ? own.rx_eq[k] : 12;
+        }
+        if (v14)
+            ui_lang = own.lang < LANG_COUNT ? own.lang : LANG_EN;
+        if (v15)
+            am_tx_type = own.am_tx < AM_TX_COUNT ? own.am_tx : AM_TX_OWN;
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;
@@ -403,6 +460,37 @@ int settings_load(void)
             wp.page = own.page;                 /* our page 6 survives power cycles */
     }
     return ok ? 0 : -1;
+}
+
+/* Stock FACTORY RESET (boot 0x0803458c, MODE held at power-on): work params, param2, band slots,
+ * call sign and the CW / scope settings back to defaults; memories, FM channels and the TX IQ
+ * calibration stay. Own: the own block too, except FREQ CAL (calibration) and the UI language.
+ * Call after settings_load(). Returns <0 if a block could not be written. */
+int settings_factory_reset(void)
+{
+    workparams_defaults();
+    memset(&param2, 0, sizeof param2);
+    param2.mic_gain = 20;
+    memcpy(band_slots, slot_defaults, sizeof band_slots);
+    stock_settings_defaults();
+    int16_t cal = freq_cal;
+    uint8_t lang = ui_lang;
+    own_defaults();
+    freq_cal = cal;
+    ui_lang = lang;
+
+    int rc = 0;
+    if (settings_write_callsign("") < 0)
+        rc = -1;
+    if (settings_save_workparams() < 0)
+        rc = -1;
+    if (settings_save_param2() < 0)
+        rc = -1;
+    if (settings_save_settings() < 0)
+        rc = -1;
+    if (settings_save_own() < 0)
+        rc = -1;
+    return rc;
 }
 
 /* Stock CSN save (0x0803186c): the whole 0x12-byte record at 0x0500; empty = {0, 0}. */

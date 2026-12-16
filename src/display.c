@@ -183,39 +183,83 @@ void lcd_fill(int x0, int y0, int x1, int y1, bool on)
         lcd_hline(x0, x1, y, on);
 }
 
-static const gfx_glyph_t *glyph(const gfx_font_t *f, char ch)
+static int utf8_next(const char **ps)
 {
-    unsigned c = (unsigned char)ch;
+    const uint8_t *p = (const uint8_t *)*ps;
+    uint8_t b0 = *p++;
+    if (b0 < 0x80) {
+        *ps = (const char *)p;
+        return b0;
+    }
+    if ((b0 == 0xD0 || b0 == 0xD1) && (*p & 0xC0) == 0x80) {
+        uint16_t cp = ((b0 & 0x1Fu) << 6) | (*p++ & 0x3Fu);
+        *ps = (const char *)p;
+        if (cp >= 0x0410 && cp <= 0x044F)
+            return 0x100 + (cp - 0x0410);
+        if (cp == 0x0401)
+            return 0x140;
+        if (cp == 0x0451)
+            return 0x141;
+        return '?';
+    }
+    while ((*p & 0xC0) == 0x80)
+        p++;
+    *ps = (const char *)p;
+    return '?';
+}
+
+static bool glyph(const gfx_font_t *f, int c, gfx_glyph_t *out, const uint8_t **bits)
+{
+    if (c >= 0x100) {
+        int idx = c - 0x100;
+        if (f == &font8) {
+            *out = (gfx_glyph_t){6, 6, 1, 0};
+            *bits = font8_cyr_bits[idx];
+            return true;
+        }
+        if (f == &font16) {
+            *out = (gfx_glyph_t){8, 8, 1, 0};
+            *bits = font16_cyr_bits[idx];
+            return true;
+        }
+        c = '?';
+    }
     if (c < f->first || c > f->last)
-        return 0;
+        return false;
     const gfx_glyph_t *g = &f->glyphs[c - f->first];
-    return g->adv ? g : 0;
+    if (!g->adv)
+        return false;
+    *out = *g;
+    *bits = f->bits + g->off;
+    return true;
 }
 
 int lcd_text_width(const gfx_font_t *f, const char *s)
 {
     int w = 0;
-    for (; *s; s++) {
-        const gfx_glyph_t *g = glyph(f, *s);
-        w += g ? g->adv : 0;
+    while (*s) {
+        gfx_glyph_t g;
+        const uint8_t *bits;
+        if (glyph(f, utf8_next(&s), &g, &bits))
+            w += g.adv;
     }
     return w;
 }
 
 int lcd_text_f(const gfx_font_t *f, int x, int y, const char *s, bool inverse)
 {
-    for (; *s; s++) {
-        const gfx_glyph_t *g = glyph(f, *s);
-        if (!g)
+    while (*s) {
+        gfx_glyph_t g;
+        const uint8_t *bits;
+        if (!glyph(f, utf8_next(&s), &g, &bits))
             continue;
         if (inverse)
-            lcd_fill(x, y, x + g->adv - 1, y + f->height - 1, true);
-        const uint8_t *bits = f->bits + g->off;
+            lcd_fill(x, y, x + g.adv - 1, y + f->height - 1, true);
         for (int row = 0; row < f->height; row++)
-            for (int col = 0; col < g->w; col++)
-                if (bits[row * g->bpl + col / 8] & (0x80 >> (col % 8)))
+            for (int col = 0; col < g.w; col++)
+                if (bits[row * g.bpl + col / 8] & (0x80 >> (col % 8)))
                     lcd_pixel(x + col, y + row, !inverse);
-        x += g->adv;
+        x += g.adv;
     }
     return x;
 }

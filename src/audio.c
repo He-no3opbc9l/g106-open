@@ -255,14 +255,17 @@ void audio_set_rx_filter(float lo_hz, float hi_hz)
         im += h[i] * sinf(2 * PI_F * fc * i);
     }
     float g = sqrtf(re * re + im * im);
-    for (int i = 0; i < BPF_N; i++)
-        h[i] /= g;
+    if (g > 1e-9f)
+        for (int i = 0; i < BPF_N; i++)
+            h[i] /= g;
     bpf = h;
 }
 
-/* CW band-pass: two cascaded RBJ band-pass biquads (0 dB peak), at 16 kHz. */
+/* CW band-pass: 191-tap FIR (bpf) does the main skirt (>75 dB stopband); for 50 Hz (< 150 Hz)
+ * two cascaded RBJ band-pass biquads narrow the passband on top of the FIR. */
 typedef struct { float b0, b2, a1, a2, x1, x2, y1, y2; } bq_t;
 static bq_t cw_bq[2];
+static volatile bool cw_use_bq;
 
 static bq_t bq_bandpass(float tone_hz, float bw)
 {
@@ -287,13 +290,18 @@ static volatile bool cwd_on;
 
 void audio_set_cw_filter(float tone_hz, float bw)
 {
+    tone_hz = tone_hz < 100 ? 100 : tone_hz > 4000 ? 4000 : tone_hz;
+    bw = bw < 20 ? 20 : bw > 2000 ? 2000 : bw;
     bq_t b = bq_bandpass(tone_hz, bw);
     float dbw = bw < 100 ? 100 : bw > 200 ? 200 : bw;
     bq_t d = bq_bandpass(tone_hz, dbw);
+    __disable_irq();
     for (int i = 0; i < 2; i++) {
         cw_bq[i] = b;
         cwd_bq[i] = d;
     }
+    cw_use_bq = bw < 150.0f;
+    __enable_irq();
 }
 
 void audio_cwdec_enable(bool on)
@@ -727,6 +735,27 @@ static inline float sql_step(void)
     return sql_gain;
 }
 
+/* 3-band equaliser (own): low shelf 300 Hz, peak 1.2 kHz, high shelf 2.5 kHz at 16 kHz,
+ * RBJ cookbook biquads (direct form I). Separate instances for RX (rx_eq) and TX mic (eq). */
+typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } eq_t;
+static eq_t rx_eq[3], eq[3];
+static volatile bool rx_eq_flat = true, eq_flat = true;
+
+static float eq_run(eq_t *f, float x)
+{
+    float y = f->b0 * x + f->b1 * f->x1 + f->b2 * f->x2 - f->a1 * f->y1 - f->a2 * f->y2;
+    f->x2 = f->x1; f->x1 = x;
+    f->y2 = f->y1; f->y1 = y;
+    return y;
+}
+
+static inline float rx_eq_apply(float x)
+{
+    if (rx_eq_flat)
+        return x;
+    return eq_run(&rx_eq[2], eq_run(&rx_eq[1], eq_run(&rx_eq[0], x)));
+}
+
 /* Quadrature discriminator arg(z[n] conj z[n-1]); the IQ spectrum inversion only flips the
  * audio polarity. Squelch gate from radio.c with a 5 ms mute ramp. */
 static float nfm_demod(float i, float q)
@@ -737,7 +766,7 @@ static float nfm_demod(float i, float q)
     float d = fast_atan2(im, re);               /* rad / sample */
     float x = d * (FS2 / (2 * PI_F * NFM_DEV));    /* 1.0 = full deviation */
     fm_de += (x - fm_de) * (1.0f - emph_p);         /* de-emphasis (one pole at 300 Hz) */
-    float a = hp_run(hp_rx, bpf_run(fm_de * emph_norm));
+    float a = rx_eq_apply(hp_run(hp_rx, bpf_run(fm_de * emph_norm)));
     if (nr_run)
         a = nr_process(&nr_rx, a);
     return a * sql_step() * NFM_RX_OUT;
@@ -749,16 +778,19 @@ static float demod12(audio_mode_t m, float i, float q)
     switch (m) {
     case AUDIO_USB:
     case AUDIO_LSB:
-        return agc(hp_run(hp_rx, bpf_run(ssb_demod(i, q, m == AUDIO_LSB)))) * sql_step();
+        return agc(rx_eq_apply(hp_run(hp_rx, bpf_run(ssb_demod(i, q, m == AUDIO_LSB))))) * sql_step();
     case AUDIO_CW:
     case AUDIO_CWR: {
         float d = ssb_demod(i, q, m == AUDIO_CWR);
         if (cwd_on)
             cwd_push(d);
-        return agc(hp_run(hp_rx, bq_run(&cw_bq[1], bq_run(&cw_bq[0], d))));
+        float y = bpf_run(d);
+        if (cw_use_bq)
+            y = bq_run(&cw_bq[1], bq_run(&cw_bq[0], y));
+        return agc(rx_eq_apply(hp_run(hp_rx, y)));
     }
     case AUDIO_AM:
-        return agc(hp_run(hp_rx, bpf_run(am_demod(i, q))));
+        return agc(rx_eq_apply(hp_run(hp_rx, bpf_run(am_demod(i, q)))));
     case AUDIO_NFM:
         return nfm_demod(i, q);
     default:
@@ -1071,20 +1103,6 @@ float audio_tx_peak(void)
     return p;
 }
 
-/* Mic equaliser (own): low shelf 300 Hz, peak 1.2 kHz, high shelf 2.5 kHz at 16 kHz,
- * RBJ cookbook biquads (direct form I). Not applied to the data/line input. */
-typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } eq_t;
-static eq_t eq[3];
-static volatile bool eq_flat = true;
-
-static float eq_run(eq_t *f, float x)
-{
-    float y = f->b0 * x + f->b1 * f->x1 + f->b2 * f->x2 - f->a1 * f->y1 - f->a2 * f->y2;
-    f->x2 = f->x1; f->x1 = x;
-    f->y2 = f->y1; f->y1 = y;
-    return y;
-}
-
 /* type 0 = low shelf, 1 = peaking, 2 = high shelf; gain in dB. */
 static eq_t eq_design(int type, float f0, float gain_db)
 {
@@ -1142,16 +1160,26 @@ static float compress(float y, float max_gain, float target)
     return y * comp_g;
 }
 
-void audio_set_mic_eq(int low_db, int mid_db, int high_db)
+static void eq_set(eq_t dst[3], volatile bool *flat, int low_db, int mid_db, int high_db)
 {
     eq_t n[3] = {eq_design(0, 300, low_db), eq_design(1, 1200, mid_db), eq_design(2, 2500, high_db)};
     __disable_irq();
     for (int k = 0; k < 3; k++) {           /* keep the filter state, swap coefficients */
-        n[k].x1 = eq[k].x1; n[k].x2 = eq[k].x2; n[k].y1 = eq[k].y1; n[k].y2 = eq[k].y2;
-        eq[k] = n[k];
+        n[k].x1 = dst[k].x1; n[k].x2 = dst[k].x2; n[k].y1 = dst[k].y1; n[k].y2 = dst[k].y2;
+        dst[k] = n[k];
     }
-    eq_flat = !low_db && !mid_db && !high_db;
+    *flat = !low_db && !mid_db && !high_db;
     __enable_irq();
+}
+
+void audio_set_mic_eq(int low_db, int mid_db, int high_db)
+{
+    eq_set(eq, &eq_flat, low_db, mid_db, high_db);
+}
+
+void audio_set_rx_eq(int low_db, int mid_db, int high_db)
+{
+    eq_set(rx_eq, &rx_eq_flat, low_db, mid_db, high_db);
 }
 
 /* AM TX (own): the same speech processing as SSB (DC block, 16 kHz band-pass FILT AM + LOW CUT,
@@ -1165,6 +1193,149 @@ static volatile float am_scale = 6 * 0.0005f;
 void audio_set_am_drive(int level)
 {
     am_scale = (level < 1 ? 1 : level > 20 ? 20 : level) * 0.0005f;
+}
+
+/* AM TX type (SETTINGS > TX > AM TX TYPE): AM_TX_OWN = the chain above. The other two run at
+ * 48 kHz on the DC-blocked mic sample and skip the 16 kHz chain (no FILT / LOW CUT / EQ):
+ *  - AM_TX_G106 = stock G106 V1.4b01 (DMA ISR mode 7): 4-biquad low-pass (0x0803873c, +5.5 dB,
+ *    edge ~6.5 kHz) -> x 0.476 + 0.5 -> 5-biquad low-pass (0x08038914, DC gain 2, ~4.5 kHz)
+ *    -> x 0.05 x 0.495, I = Q; carrier 0.0248 FS x stock power 0.2 / 0.4 / 1.0.
+ *  - AM_TX_G90 = the own AM of g90_open (txdsp.c mod_am, tx_clean = 1): the same 4-biquad
+ *    low-pass x 0.18875 -> 3 kHz elliptic low-pass (g90_open txssb_lp row 3000 Hz, / 2.70) ->
+ *    m = 40 z x 2.5 (+8 dB make-up) -> [COMP > 0: g90_open comp_run, target 0.8, max +15 dB] ->
+ *    look-ahead limiter |m| <= 1 (1 ms, release 100 ms) -> carrier x (1 + 0.94 m), I = Q.
+ *    Its carrier (ceiling 0.2 FS PEP + power loop) belongs to the G90 PA: here = AM DRIVE.
+ * Coefficients {b0, b1, b2, a1, a2}, y = b x - a y (g90_open tables store -a1, -a2). */
+static const eq_t am_lp4_init[4] = {        /* G106 0x0803873c = G90 0x08017344 */
+    {0.0581458807f, 0.075787425f, 0.0581458807f, -1.6387409f, 0.701693177f, 0, 0, 0, 0},
+    {0.224657804f, -0.0895784199f, 0.224657804f, -1.53294802f, 0.796757579f, 0, 0, 0, 0},
+    {0.473815411f, -0.452147782f, 0.473815411f, -1.43196023f, 0.898504972f, 0, 0, 0, 0},
+    {0.275304973f, -0.306612015f, 0.275304973f, -1.39473152f, 0.970513403f, 0, 0, 0, 0},
+};
+static const eq_t am_lp5_g106[5] = {        /* G106 0x08038914 */
+    {0.0411019363f, 0.0392021537f, 0.0411019363f, -1.60375309f, 0.656334162f, 0, 0, 0, 0},
+    {0.170178384f, -0.152693257f, 0.170178384f, -1.60720348f, 0.744783401f, 0, 0, 0, 0},
+    {0.413963974f, -0.564383209f, 0.413963974f, -1.6130234f, 0.850328505f, 0, 0, 0, 0},
+    {0.634703755f, -0.955306709f, 0.634703755f, -1.62207484f, 0.928148091f, 0, 0, 0, 0},
+    {0.421069413f, -0.652917027f, 0.421069413f, -1.63893509f, 0.979118049f, 0, 0, 0, 0},
+};
+static const eq_t am_lp5_g90[5] = {         /* g90_open txssb_lp[20] (3000 Hz), passband x 2.70 */
+    {0.00144371733f, -0.000175540001f, 0.00144371733f, -1.74712937f, 0.771083564f, 0, 0, 0, 0},
+    {1.0f, -1.55440889f, 1.0f, -1.77487867f, 0.843413253f, 0, 0, 0, 0},
+    {1.0f, -1.7509612f, 1.0f, -1.80412193f, 0.918487971f, 0, 0, 0, 0},
+    {1.0f, -1.80241755f, 1.0f, -1.82354831f, 0.965003626f, 0, 0, 0, 0},
+    {1.0f, -1.81780622f, 1.0f, -1.83751768f, 0.990537716f, 0, 0, 0, 0},
+};
+#define AM_G106_MOD   0.47596255f               /* G106 table +0x60 */
+#define AM_G106_OUT   (0.05f * 0.49512404f)
+#define AM_G90_G1D4   0.188751832f              /* G90 0x08017470 [24] -> 0x200001D4 */
+#define AM_G90_M      (40.0f * 2.5f / 2.70f)    /* x 40 (stock index), make-up +8 dB, / SSB_LP_K */
+#define AM_G90_COMPG  5.62f                     /* g90_open COMP_MAXG (+15 dB) */
+#define AM_LIM_N      48                        /* g90_open lim48: 1 ms look-ahead */
+static volatile uint8_t am_type = AM_TX_OWN;
+static uint8_t am_cur = 0xFF;                   /* type the filter state belongs to (ISR) */
+static eq_t am_lp4[4], am_lp5[5];
+static float am_cenv, am_cg = 1.0f;             /* g90_open comp_run state */
+static struct {                                 /* g90_open lim_t (real signal only) */
+    float d[AM_LIM_N], r[AM_LIM_N], mh[AM_LIM_N];
+    float m, sum, g;
+    unsigned pos, age;
+} am_lim;
+
+void audio_set_am_type(int type)
+{
+    am_type = type >= 0 && type < AM_TX_COUNT ? type : AM_TX_OWN;
+}
+
+static void am_lim_reset(void)
+{
+    for (int k = 0; k < AM_LIM_N; k++) {
+        am_lim.d[k] = 0;
+        am_lim.r[k] = am_lim.mh[k] = 1.0f;
+    }
+    am_lim.m = am_lim.g = 1.0f;
+    am_lim.sum = AM_LIM_N;
+    am_lim.pos = am_lim.age = 0;
+}
+
+/* g90_open lim_run: returns the sample AM_LIM_N - 1 earlier x gain, gain <= 1 / |x| of every
+ * sample in the window; r = required gain, m = window minimum, mean of m over the window
+ * (reaches r when that peak leaves the delay line), release one-pole upwards (100 ms). */
+static float am_lim_run(float x)
+{
+    unsigned n = AM_LIM_N, p = am_lim.pos;
+    float ax = fabsf(x), r = ax > 1.0f ? 1.0f / ax : 1.0f;
+    am_lim.d[p] = x;
+    am_lim.r[p] = r;
+    if (r <= am_lim.m) {
+        am_lim.m = r;
+        am_lim.age = 0;
+    } else if (++am_lim.age >= n) {             /* the minimum left the window: rescan */
+        float m = 1.0f;
+        unsigned a = 0;
+        for (unsigned k = 0; k < n; k++) {
+            unsigned j = (p + n - k) % n;
+            if (am_lim.r[j] < m) {
+                m = am_lim.r[j];
+                a = k;
+            }
+        }
+        am_lim.m = m;
+        am_lim.age = a;
+    }
+    am_lim.sum += am_lim.m - am_lim.mh[p];
+    am_lim.mh[p] = am_lim.m;
+    p = p + 1 >= n ? 0 : p + 1;
+    if (p == 0) {                               /* exact re-sum once per window */
+        float s = 0;
+        for (unsigned k = 0; k < n; k++)
+            s += am_lim.mh[k];
+        am_lim.sum = s;
+    }
+    am_lim.pos = p;
+    float s = am_lim.sum * (1.0f / AM_LIM_N), g = am_lim.g;
+    g = s < g ? s : g + (s - g) * (1.0f / 4800);
+    am_lim.g = g;
+    return am_lim.d[p] * g;
+}
+
+/* One AM sample of the G106 / G90 chains: x = DC-blocked mic, returns the envelope at full
+ * ramp before the power factor (I = Q). */
+static float am_stock(float x)
+{
+    if (am_cur != am_type) {
+        am_cur = am_type;
+        memcpy(am_lp4, am_lp4_init, sizeof am_lp4);
+        memcpy(am_lp5, am_cur == AM_TX_G90 ? am_lp5_g90 : am_lp5_g106, sizeof am_lp5);
+        am_cenv = 0;
+        am_cg = 1.0f;
+        am_lim_reset();
+    }
+    for (int k = 0; k < 4; k++)
+        x = eq_run(&am_lp4[k], x);
+    if (am_cur == AM_TX_G106) {
+        x = x * AM_G106_MOD + 0.5f;
+        for (int k = 0; k < 5; k++)
+            x = eq_run(&am_lp5[k], x);
+        return x * AM_G106_OUT;
+    }
+    x *= AM_G90_G1D4;
+    for (int k = 0; k < 5; k++)
+        x = eq_run(&am_lp5[k], x);
+    float m = x * AM_G90_M;
+    if (comp_max_gain > 1.0f) {                 /* g90_open comp_run(m, 0.8, 16 / 48) */
+        const float k = 1.0f / 3.0f, target = 0.8f;
+        float am = fabsf(m);
+        am_cenv += (am - am_cenv) * (am > am_cenv ? 0.06f * k : 0.0004f * k);
+        if (am_cenv > target * 0.006f) {
+            float g = target / am_cenv;
+            g = g > AM_G90_COMPG ? AM_G90_COMPG : g < 1.0f ? 1.0f : g;
+            am_cg += (g - am_cg) * (g < am_cg ? 0.05f * k : 0.0008f * k);
+        }
+        m *= am_cg;
+    }
+    m = am_lim_run(m);
+    return (1.0f + AM_DEPTH * m) * am_scale;
 }
 
 
@@ -1233,6 +1404,16 @@ static void tx48(audio_mode_t m, float l, float r, float *oi, float *oq)
     float x = tx_data_src ? r : l;
     tx_dc = x - tx_prev + 0.9975f * tx_dc;          /* ~19 Hz */
     tx_prev = x;
+    if (m == AUDIO_TX_AM && am_type != AM_TX_OWN) {     /* stock G106 / G90 chain at 48 kHz */
+        float v = am_stock(tx_dc);
+        spec_push(v, v);
+        tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;
+        tx_ramp = tx_ramp < 0 ? 0 : tx_ramp > 1 ? 1 : tx_ramp;
+        float a = tx_ramp * (am_cur == AM_TX_G106 ? tx_power
+                                                  : tx_power > 0.9f ? 1.0f : tx_power > 0.3f ? 0.63f : 0.4f);
+        tx_out(v * a, v * a, oi, oq);
+        return;
+    }
     tdbuf[tdpos] = tdbuf[tdpos + NDEC] = tx_dc;
     tdpos = tdpos == NDEC - 1 ? 0 : tdpos + 1;
     if (++tdphase == DEC) {
@@ -1300,29 +1481,38 @@ static void dsp_state_reset(void)
     for (int k = 0; k < 2; k++) {
         cw_bq[k].x1 = cw_bq[k].x2 = cw_bq[k].y1 = cw_bq[k].y2 = 0;
         cwd_bq[k].x1 = cwd_bq[k].x2 = cwd_bq[k].y1 = cwd_bq[k].y2 = 0;
+        hp_rx[k].x1 = hp_rx[k].x2 = hp_rx[k].y1 = hp_rx[k].y2 = 0;
+        hp_tx[k].x1 = hp_tx[k].x2 = hp_tx[k].y1 = hp_tx[k].y2 = 0;
     }
     cwd_acc = 0;
-    for (int k = 0; k < 3; k++)
+    cwd_n = 0;
+    for (int k = 0; k < 3; k++) {
         eq[k].x1 = eq[k].x2 = eq[k].y1 = eq[k].y2 = 0;
+        rx_eq[k].x1 = rx_eq[k].x2 = rx_eq[k].y1 = rx_eq[k].y2 = 0;
+    }
     y12 = am_dc = 0;
     fm_pi = fm_pq = fm_de = fm_phase = fm_pre_x = 0;
+    sql_gain = sql_open ? 1.0f : 0.0f;
+    sbp_usb = sbp_lsb = 0;
     dc_i = dc_q = prev_i = prev_q = 0;
     iqb_acc0 = iqb_acc1 = iqb_acc2 = iqb_c1 = iqb_c2 = iqb_c3 = iqb_phase = 0;
     iqb_gain = 1.0f;
     agc_db = agc_peak = agc_hold_peak = 0;
     agc_env = 1e-4f;
     agc_g = 1.0f;
-    tx_dc = tx_prev = alc_env = comp_env = 0;
+    tx_dc = tx_prev = tx_ramp = tx_phase = alc_env = comp_env = 0;
     alc_gain = comp_g = 1.0f;
+    am_cur = 0xFF;                      /* stock AM chains: fresh filter state */
     nr_reset(&nr_rx);
     memset(nr_dline, 0, sizeof nr_dline);
+    nr_dpos = 0;
 }
 
 static void dsp_check(void)
 {
     const float v[] = {agc_db, agc_peak, agc_env, iqb_gain, iqb_phase, dc_i, dc_q, y12,
                        am_dc, tx_dc, alc_env, comp_env, cw_bq[1].y1, eq[2].y1, fm_de, sql_gain,
-                       fm_phase, cwd_acc};
+                       fm_phase, cwd_acc, hp_rx[1].y1, hp_tx[1].y1, rx_eq[2].y1, am_lp5[4].y1, am_cg, am_lim.g};
     for (unsigned k = 0; k < sizeof v / sizeof v[0]; k++)
         if (!isfinite(v[k])) {
             if (!dsp_fault)

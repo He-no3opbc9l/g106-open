@@ -4,10 +4,11 @@
  *   tune encoder: frequency += 10^digit (550 kHz .. 30 MHz), ignored when locked;
  *                 memory mode: next/previous stored channel;
  *                 while the soft-key panel is open it selects the page (1..5)
- *   tune push: open/close the soft-key panel       aux encoder: volume 0..46 (stock curve)
+ *   tune push: step digit cursor right over Hz / kHz (own; stock: open/close the soft-key panel), long 0.5 s: left
+ *   aux encoder: volume 0..46 (stock curve)
  *   MODE short: next enabled mode (LSB L-D USB U-D CW NFM AM)   MODE long: preamp on/off
  *   BAND-/BAND+ short: band slot (memory mode: channel) down/up   long: step digit left/right
- *   BAND- + BAND+: lock      volume push: PB0 toggle (stock)
+ *   BAND- + BAND+: lock      volume push: PB0 toggle (stock), long 1 s: SETTINGS menu (own)
  *   F1..F4: soft keys of the current page; the first press only opens the panel (stock);
  *           page 6 (own): FILT = RX/TX audio filter of the current mode (SSB, DATA, AM 2.0..6.0 kHz,
  *                         NFM 2.0..3.0 kHz; CW opens CWF),
@@ -19,7 +20,7 @@
  *   WFM (page 5 F1, stock 0x08033990): broadcast FM 87..108 MHz on the FM chip, see fm_key()
  *   dialogs: MW / MC (QUIT = F1, SAVE / CLR = F4, tune encoder = channel), VER, message box,
  *            setting editor (stock 0x080313a0: QUIT = F1, SAVE = F4 or tune push)
- * Deviations from stock: NFM (RX + TX) is enabled. */
+ * Deviations from stock: NFM (RX + TX) is enabled; see README for own settings and UI changes. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,6 +67,12 @@ static void draw_caption(void)
 
 typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG } ui_state_t;
 
+/* Bilingual string pair (EN / RU). */
+typedef struct { const char *s[LANG_COUNT]; } lstr_t;
+#define L(en, ru) {{(en), (ru)}}
+static inline const char *tr(lstr_t l) { return l.s[ui_lang < LANG_COUNT ? ui_lang : 0]; }
+#define TR(en, ru) (ui_lang == LANG_RU ? (ru) : (en))
+
 /* Stock setting editor descriptor (0x080313a0): range, label, value text, storage. */
 typedef enum { ST_SETTINGS, ST_PARAM2, ST_WORKPARAMS, ST_OWN } store_t;
 typedef struct {
@@ -76,89 +83,111 @@ typedef struct {
                                        "%z" = value x10 shown as a zoom factor "2.5x",
                                        "%e" = EQ value 0..24 shown as -12..+12 dB,
                                        "%h" = value in 0.5 dB shown as "12.5dB",
-                                       "%o" = number, 0 shown as "OFF",
+                                       "%o" = number, 0 shown as "OFF"/"ВЫКЛ",
                                        "%r" = signed offset from the middle of the range,
                                        "%p" = 0.01 ppm shown as "+1.23ppm",
-                                       "%a" = dB, 0 shown as "AUTO" */
-    const char *const *names;       /* value names indexed by value */
+                                       "%a" = dB, 0 shown as "AUTO"/"АВТО",
+                                       "%H" = integer Hz / Гц,
+                                       "%M" = integer ms / мс,
+                                       "%W" = integer WPM / зн/м */
+    const char *const *names;       /* EN value names indexed by value */
+    const char *const *names_ru;    /* RU value names (NULL = use names) */
     void *var;
     uint8_t size;                   /* 1, 2 = int16 */
     store_t store;
 } setting_t;
 
 static const char *const cw_flt_names[] = {"50Hz ", "250Hz", "500Hz"};
+static const char *const cw_flt_names_ru[] = {"50Гц ", "250Гц", "500Гц"};
 static const char *const cw_ratio_names[] = {"2.0", "2.5", "3.0", "3.5", "4.0"};
 static const char *const key_mode_names[] = {"MAN", "AUTO-L", "AUTO-R"};
+static const char *const key_mode_names_ru[] = {"РУЧН", "АВТ-Л", "АВТ-П"};
 static const char *const iambic_names[] = {"MODE-A", "MODE-B"};
+static const char *const iambic_names_ru[] = {"РЕЖ-А", "РЕЖ-Б"};
 static const char *const disp_names[] = {"SCOPE+S", "SCOPE", "BIG SCOPE:)"};
+static const char *const disp_names_ru[] = {"СПЕКТР+S", "СПЕКТР", "БОЛЬШОЙ"};
 static const char *const txp_names[] = {"LOW ", "MID ", "HIGH"};
+static const char *const txp_names_ru[] = {"НИЗ ", "СРД ", "ВЫС "};
 
-static const setting_t set_cw_flt = {0, 2, "CW FLT:", NULL, cw_flt_names,
+static const setting_t set_cw_flt = {0, 2, "CW FLT:", NULL, cw_flt_names, cw_flt_names_ru,
                                      &stock_settings.cw_filter, 2, ST_SETTINGS};
-static const setting_t set_cw_tone = {500, 1000, "CW TONE:", "%d Hz", NULL,
+static const setting_t set_cw_tone = {500, 1000, "CW TONE:", "%H", NULL, NULL,
                                       &stock_settings.cw_tone, 2, ST_SETTINGS};
-static const setting_t set_cw_ratio = {0, 4, "CW RATIO:", NULL, cw_ratio_names,
+static const setting_t set_cw_ratio = {0, 4, "CW RATIO:", NULL, cw_ratio_names, NULL,
                                        &stock_settings.cw_ratio, 2, ST_SETTINGS};
-static const setting_t set_qsk_time = {0, 1000, "QSK TIME:", "%d ms", NULL,
+static const setting_t set_qsk_time = {0, 1000, "QSK TIME:", "%M", NULL, NULL,
                                        &stock_settings.qsk_time, 2, ST_SETTINGS};
-static const setting_t set_key_speed = {5, 50, "KEY SPEED:", "%d WPM", NULL,
+static const setting_t set_key_speed = {5, 50, "KEY SPEED:", "%W", NULL, NULL,
                                         &stock_settings.key_speed, 1, ST_SETTINGS};
-static const setting_t set_key_mode = {0, 2, "M/L/R:", NULL, key_mode_names,
+static const setting_t set_key_mode = {0, 2, "M/L/R:", NULL, key_mode_names, key_mode_names_ru,
                                        &stock_settings.key_mode, 1, ST_SETTINGS};
-static const setting_t set_iambic = {0, 1, "IAMBIC:", NULL, iambic_names,
+static const setting_t set_iambic = {0, 1, "IAMBIC:", NULL, iambic_names, iambic_names_ru,
                                      &stock_settings.iambic, 1, ST_SETTINGS};
-static const setting_t set_disp = {0, 2, "DISP:", NULL, disp_names,
+static const setting_t set_disp = {0, 2, "DISP:", NULL, disp_names, disp_names_ru,
                                    &stock_settings.disp, 1, ST_SETTINGS};
 /* MG: stock 0..30 (MICPGA 0..15 dB), ours up to 60 = +30 dB; param2 keeps min(v, 30). */
-static const setting_t set_mic_gain = {0, 60, "MIC GAIN:", "%h", NULL, &mic_gain, 1, ST_OWN};
+static const setting_t set_mic_gain = {0, 60, "MIC GAIN:", "%h", NULL, NULL, &mic_gain, 1, ST_OWN};
 /* Own (not in stock): SSB/AM receive high cut, 1.8..6.0 kHz in 0.1 kHz steps. */
 static const setting_t set_filt[FILT_COUNT] = {
-    {20, 60, "FILT SSB:", "%k", NULL, &filt_hi[FILT_SSB], 1, ST_OWN},
-    {20, 60, "FILT DATA:", "%k", NULL, &filt_hi[FILT_DATA], 1, ST_OWN},
-    {20, 60, "FILT AM:", "%k", NULL, &filt_hi[FILT_AM], 1, ST_OWN},
-    {20, 30, "FILT NFM:", "%k", NULL, &filt_hi[FILT_NFM], 1, ST_OWN},
+    {20, 60, "FILT SSB:", "%k", NULL, NULL, &filt_hi[FILT_SSB], 1, ST_OWN},
+    {20, 60, "FILT DATA:", "%k", NULL, NULL, &filt_hi[FILT_DATA], 1, ST_OWN},
+    {20, 60, "FILT AM:", "%k", NULL, NULL, &filt_hi[FILT_AM], 1, ST_OWN},
+    {20, 30, "FILT NFM:", "%k", NULL, NULL, &filt_hi[FILT_NFM], 1, ST_OWN},
 };
 /* Own: common low cut (high-pass) for all modes, RX and TX. */
-static const setting_t set_low_cut = {LOW_CUT_MIN, LOW_CUT_MAX, "LOW CUT:", "%d Hz", NULL, &low_cut_hz, 2, ST_OWN};
+static const setting_t set_low_cut = {LOW_CUT_MIN, LOW_CUT_MAX, "LOW CUT:", "%H", NULL, NULL, &low_cut_hz, 2, ST_OWN};
 /* Own: scope zoom around the centre, 1.0x..3.0x in 0.1x steps. */
-static const setting_t set_zoom = {10, 30, "SCOPE ZOOM:", "%z", NULL, &scope_zoom, 1, ST_OWN};
+static const setting_t set_zoom = {10, 30, "SCOPE ZOOM:", "%z", NULL, NULL, &scope_zoom, 1, ST_OWN};
 /* Own: mic equaliser bands, -12..+12 dB (stored +12). */
-static const setting_t set_eq_low = {0, 24, "MIC LOW:", "%e", NULL, &mic_eq[0], 1, ST_OWN};
-static const setting_t set_eq_mid = {0, 24, "MIC MID:", "%e", NULL, &mic_eq[1], 1, ST_OWN};
-static const setting_t set_eq_high = {0, 24, "MIC HIGH:", "%e", NULL, &mic_eq[2], 1, ST_OWN};
-static const char *const comp_names[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
+static const setting_t set_eq_low = {0, 24, "MIC LOW:", "%e", NULL, NULL, &mic_eq[0], 1, ST_OWN};
+static const setting_t set_eq_mid = {0, 24, "MIC MID:", "%e", NULL, NULL, &mic_eq[1], 1, ST_OWN};
+static const setting_t set_eq_high = {0, 24, "MIC HIGH:", "%e", NULL, NULL, &mic_eq[2], 1, ST_OWN};
+/* Own: RX equaliser bands, -12..+12 dB (stored +12); bypassed in data modes L-D / U-D. */
+static const setting_t set_rx_eq_low = {0, 24, "RX LOW:", "%e", NULL, NULL, &rx_eq[0], 1, ST_OWN};
+static const setting_t set_rx_eq_mid = {0, 24, "RX MID:", "%e", NULL, NULL, &rx_eq[1], 1, ST_OWN};
+static const setting_t set_rx_eq_high = {0, 24, "RX HIGH:", "%e", NULL, NULL, &rx_eq[2], 1, ST_OWN};
 /* Own: AM TX carrier level (HIGH power). The PA saturates quickly: the stock level (= 50 on this
  * scale) flattens the modulation and the sound is hoarse. */
-static const setting_t set_am_drive = {1, AM_DRIVE_MAX, "AM DRIVE:", "%d", NULL, &am_drive, 1, ST_OWN};
-static const setting_t set_comp = {0, 10, "COMP:", NULL, comp_names, &comp_level, 1, ST_OWN};
+static const setting_t set_am_drive = {1, AM_DRIVE_MAX, "AM DRIVE:", "%d", NULL, NULL, &am_drive, 1, ST_OWN};
+/* Own: AM TX chain: own / stock G90 / stock G106 (audio.c am_stock). */
+static const char *const am_tx_names[] = {"OWN ", "G90 ", "G106"};
+static const char *const am_tx_names_ru[] = {"СВОЙ", "G90 ", "G106"};
+static const setting_t set_am_tx = {AM_TX_OWN, AM_TX_G106, "AM TX:", NULL, am_tx_names, am_tx_names_ru,
+                                    &am_tx_type, 1, ST_OWN};
+static const setting_t set_comp = {0, 10, "COMP:", "%o", NULL, NULL, &comp_level, 1, ST_OWN};
 /* Own: receive AGC speed (HARD = stock). */
 static const char *const agc_names[] = {"OFF ", "SOFT", "MED ", "HARD"};
-static const setting_t set_agc = {AGC_OFF, AGC_HARD, "AGC:", NULL, agc_names, &agc_mode, 1, ST_OWN};
+static const char *const agc_names_ru[] = {"ВЫКЛ", "МЯГК", "СРЕД", "БЫСТ"};
+static const setting_t set_agc = {AGC_OFF, AGC_HARD, "AGC:", NULL, agc_names, agc_names_ru, &agc_mode, 1, ST_OWN};
 /* Own: NFM squelch (stock has no NFM): opens when the S-meter level reaches nfm_sql x 2 dB
  * (3 steps per S unit: 24 = S9, 30 = S9+12); shown as an arrow over the S-meter. */
-static const setting_t set_sql = {0, 30, "NFM SQL:", "%o", NULL, &nfm_sql, 1, ST_OWN};
+static const setting_t set_sql = {0, 30, "NFM SQL:", "%o", NULL, NULL, &nfm_sql, 1, ST_OWN};
 /* Own: SSB squelch (LSB / USB, not the data modes), same S-meter scale, longer hang (speech pauses). */
-static const setting_t set_ssb_sql = {0, 30, "SSB SQL:", "%o", NULL, &ssb_sql, 1, ST_OWN};
-static const setting_t set_tx_power = {0, 2, "TX POWER:", NULL, txp_names,
+static const setting_t set_ssb_sql = {0, 30, "SSB SQL:", "%o", NULL, NULL, &ssb_sql, 1, ST_OWN};
+static const setting_t set_tx_power = {0, 2, "TX POWER:", NULL, txp_names, txp_names_ru,
                                        &wp.dsp_opt, 2, ST_WORKPARAMS};
 /* Own: LCD contrast, -10..+10 around the stock register value 0x38 (2 per step). */
-static const setting_t set_contrast = {0, CONTRAST_MAX, "CONTRAST:", "%r", NULL,
+static const setting_t set_contrast = {0, CONTRAST_MAX, "CONTRAST:", "%r", NULL, NULL,
                                        &lcd_contrast_lvl, 1, ST_OWN};
 /* Own: FREQ CAL, VersaClock reference crystal error (+ = the crystal runs fast, the radio
  * would be tuned too high). */
-static const setting_t set_freq_cal = {-FREQ_CAL_MAX, FREQ_CAL_MAX, "FREQ CAL:", "%p", NULL,
+static const setting_t set_freq_cal = {-FREQ_CAL_MAX, FREQ_CAL_MAX, "FREQ CAL:", "%p", NULL, NULL,
                                        &freq_cal, 2, ST_OWN};
 /* Own: CW decoder (cwdec.c), text in place of the VFO B line in CW / CWR; threshold AUTO or
  * 1..20 dB over the noise floor. */
 static const char *const onoff_names[] = {"OFF", "ON"};
-static const setting_t set_cw_dec = {0, 1, "CW DECODER:", NULL, onoff_names, &cw_dec, 1, ST_OWN};
+static const char *const onoff_names_ru[] = {"ВЫКЛ", "ВКЛ"};
+static const setting_t set_cw_dec = {0, 1, "CW DECODER:", NULL, onoff_names, onoff_names_ru, &cw_dec, 1, ST_OWN};
 /* Own: squelch master switch (NFM and SSB levels are kept while it is off). */
-static const setting_t set_sql_on = {0, 1, "SQUELCH:", NULL, onoff_names, &sql_on, 1, ST_OWN};
-static const setting_t set_cw_dec_lvl = {0, CW_DEC_LEVEL_MAX, "DEC LEVEL:", "%a", NULL,
+static const setting_t set_sql_on = {0, 1, "SQUELCH:", NULL, onoff_names, onoff_names_ru, &sql_on, 1, ST_OWN};
+static const setting_t set_cw_dec_lvl = {0, CW_DEC_LEVEL_MAX, "DEC LEVEL:", "%a", NULL, NULL,
                                          &cw_dec_level, 1, ST_OWN};
 /* Own: receive noise reduction (nr.c) on / off and strength (gain floor -6 .. -24 dB). */
-static const setting_t set_nr = {0, 1, "NR:", NULL, onoff_names, &nr_on, 1, ST_OWN};
-static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL, &nr_level, 1, ST_OWN};
+static const setting_t set_nr = {0, 1, "NR:", NULL, onoff_names, onoff_names_ru, &nr_on, 1, ST_OWN};
+static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL, NULL, &nr_level, 1, ST_OWN};
+/* Own: UI language (English / Russian). */
+static const char *const lang_names[] = {"ENGLISH", "РУССКИЙ"};
+static const setting_t set_lang = {LANG_EN, LANG_RU, "LANGUAGE:", NULL, lang_names, NULL, &ui_lang, 1, ST_OWN};
 static const float tx_power[3] = {0.2f, 0.4f, 1.0f};      /* stock 0x10000080 */
 
 static void apply_contrast(void)
@@ -181,8 +210,6 @@ static const char *const softkey_labels[NUM_PAGES][4] = {
     {"WFM", "BSM", "MG", "TXP"},
     {"FILT", "ZOOM", "SQL", "SETT"},
 };
-static const char *const mw_labels[4] = {"QUIT", " ", " ", "SAVE"};   /* stock 0x08038d04 */
-static const char *const mc_labels[4] = {"QUIT", " ", " ", "CLR"};    /* stock 0x08038d40 */
 
 static bool dirty = true;
 static ui_state_t state = UI_MAIN;
@@ -306,11 +333,32 @@ static int filt_group(int mode)
 static void apply_filters(void)
 {
     static const float cw_bw[3] = {50, 250, 500};
-    audio_set_cw_filter(stock_settings.cw_tone, cw_bw[stock_settings.cw_filter]);
-    /* Own FILT per mode group (RX and TX share the taps); NFM from 300 Hz: no CTCSS hum. */
+    float bw = cw_bw[stock_settings.cw_filter];
+    audio_set_cw_filter(stock_settings.cw_tone, bw);
+    /* Own FILT per mode group (RX and TX share the taps); NFM from 300 Hz: no CTCSS hum.
+     * In CW/CWR the 191-tap FIR provides the steep skirt (>75 dB stopband); for 50 Hz the two
+     * biquads narrow the passband on top of a 100 Hz FIR. */
     audio_set_low_cut(low_cut_hz);
     int fg = filt_group(cur()->mode);
-    audio_set_rx_filter(fg == FILT_NFM ? 300 : 20, (fg < 0 ? filt_hi[FILT_SSB] : filt_hi[fg]) * 100.0f);
+    if (fg < 0) {
+        float w = bw < 100.0f ? 100.0f : bw;
+        float lo = stock_settings.cw_tone - 0.5f * w;
+        if (lo < 50.0f)
+            lo = 50.0f;
+        audio_set_rx_filter(lo, stock_settings.cw_tone + 0.5f * w);
+    } else {
+        audio_set_rx_filter(fg == FILT_NFM ? 300 : 20, filt_hi[fg] * 100.0f);
+    }
+}
+
+/* Own RX EQ: active in all modes except L-D / U-D (data decoders want flat audio). */
+static void apply_rx_eq(void)
+{
+    int m = cur()->mode;
+    if (m == MODE_LD || m == MODE_UD)
+        audio_set_rx_eq(0, 0, 0);
+    else
+        audio_set_rx_eq(rx_eq[0] - 12, rx_eq[1] - 12, rx_eq[2] - 12);
 }
 
 /* Own NR: in the RX chain of every mode except the data modes (decoder software wants the
@@ -333,6 +381,7 @@ static void apply_mode(void)
     audio_set_gain(1.0f);
     apply_filters();
     audio_set_mode(demod[cur()->mode]);
+    apply_rx_eq();
     apply_nr();
     apply_freq();                       /* LO offset depends on the mode */
 }
@@ -690,13 +739,9 @@ static void boot_screen(void)
 
 static void apply_keyer(void);
 
-void radio_init(void)
+/* Everything that follows the stored settings (boot, factory reset from SETTINGS). */
+static void apply_settings(void)
 {
-    rf_init();
-    spectrum_init();
-    ee_ok = settings_load() == 0;
-    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
-    boot_screen();
     if (memory_mode()) {
         int ch = memory_find(wp.mem_ch, 0);
         if (ch < 0)
@@ -709,9 +754,9 @@ void radio_init(void)
     audio_set_mic_eq(mic_eq[0] - 12, mic_eq[1] - 12, mic_eq[2] - 12);
     audio_set_comp(comp_level);
     audio_set_am_drive(am_drive);
+    audio_set_am_type(am_tx_type);
     audio_set_agc(agc_mode);
     cwdec_set_level(cw_dec_level);
-    keyer_init();
     apply_keyer();
     apply_volume();
     vol_retry = true;                   /* once more after the digipot had time to settle */
@@ -721,6 +766,68 @@ void radio_init(void)
     apply_contrast();
     vc_set_ref_cal(freq_cal);
     apply_all();
+}
+
+static void draw_msgbox(void);
+
+/* Stock FACTORY RESET (boot 0x0803458c): MODE held at power-on asks "FACTORY RESET?", YES = F1 /
+ * F2, NO = F3 / F4; then the defaults are written and boot goes on after all keys are released
+ * (stock waits at most 10 s). Own: the own block is reset too (settings_factory_reset). */
+static void factory_reset_prompt(void)
+{
+    delay_ms(50);                       /* key scans only run since the tick hook was set */
+    if ((input_keys_down() & KEY_MODE) != KEY_MODE)
+        return;
+    lcd_backlight(true);
+    lcd_clear();
+    msgbox_title = TR("FACTORY RESET?", "СБРОС НАСТРОЕК?");
+    msgbox_text = TR("MEMORIES STAY", "ПАМЯТЬ ОСТАНЕТСЯ");
+    draw_msgbox();
+    lcd_hline(0, 127, 55, true);
+    const char *yes = TR("YES", "ДА"), *no = TR("NO", "НЕТ");
+    lcd_text_f(&font8, (64 - lcd_text_width(&font8, yes)) / 2, 57, yes, false);
+    lcd_text_f(&font8, 64 + (64 - lcd_text_width(&font8, no)) / 2, 57, no, false);
+    lcd_flush();
+    while (input_keys_down())
+        ;
+    bool reset = false;
+    for (;;) {
+        uint16_t k = input_keys_down();
+        if (k == KEY_F1 || k == KEY_F2) {
+            reset = true;
+            break;
+        }
+        if (k == KEY_F3 || k == KEY_F4)
+            break;
+    }
+    if (reset) {
+        int rc = settings_factory_reset();
+        lcd_clear();
+        msgbox_title = TR("FACTORY RESET", "СБРОС НАСТРОЕК");
+        msgbox_text = rc < 0 ? TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!") : TR("INIT OK!", "ГОТОВО");
+        draw_msgbox();
+        lcd_flush();
+        delay_ms(1500);
+    }
+    for (uint32_t t0 = millis(); input_keys_down() && millis() - t0 < 10000;)
+        ;
+    input_flush();
+}
+
+void radio_init(void)
+{
+    rf_init();
+    spectrum_init();
+    ee_ok = settings_load() == 0;
+    apply_volume();                     /* before the boot melody: the digipot powers up at full volume */
+    factory_reset_prompt();
+    boot_screen();
+    /* Cold power-on can leave the I2S slaves shifted while the codec's clocks settle (S9+50 noise);
+     * after the 3 s boot screen BCLK / WCLK are stable and audio is still AUDIO_OFF, so re-lock
+     * silently now before starting RX. */
+    audio_i2s_restart();
+    keyer_init();
+    apply_settings();
     fm_init();                          /* stock boot: FM chip muted */
     if (wp.flags & WP_FLAG_FM)          /* stock ui_task: WFM survives power cycles */
         fm_enter();
@@ -861,7 +968,7 @@ static void squelch_poll(bool fresh, uint32_t now)
 /* Stock S-meter 0x0802f848: dBm (FFT based, see spectrum.c) clamped to -121..-21, smoothed
  * (attack 0.5, decay 0.05) to a 0..100 level; S0 = -121 dBm, 6 dB per S unit, S9 = 48;
  * bar x 25.., peak held 50 frames; the scale text follows the held peak. */
-static void draw_smeter(void)
+static void draw_smeter_at(int y0)
 {
     float dbm = spectrum_dbm();
     dbm = dbm < -121.0f ? -121.0f : dbm > -21.0f ? -21.0f : dbm;
@@ -883,15 +990,15 @@ static void draw_smeter(void)
     }
 
     if (lvl > 0)
-        lcd_fill(25, 42, 24 + lvl, 46, true);
+        lcd_fill(25, y0, 24 + lvl, y0 + 4, true);
     if (smeter_peak > 0)
-        for (int y = 42; y <= 46; y++)
+        for (int y = y0; y <= y0 + 4; y++)
             lcd_pixel(25 + smeter_peak, y, true);
     int sql = sql_level();
     if (sql) {                          /* own: squelch arrow (pointing down) over the bar */
         for (int dx = -1; dx <= 1; dx++)
-            lcd_pixel(25 + sql + dx, 40, true);
-        lcd_pixel(25 + sql, 41, true);
+            lcd_pixel(25 + sql + dx, y0 - 2, true);
+        lcd_pixel(25 + sql, y0 - 1, true);
     }
 
     char t[8];
@@ -902,7 +1009,12 @@ static void draw_smeter(void)
                                        shown < 89 ? 40 : shown < 99 ? 50 : 60);
     else
         snprintf(t, sizeof t, "   S%d", shown / 6 + 1);
-    lcd_text_f(&font6, 4, 42, t, false);
+    lcd_text_f(&font6, 4, y0, t, false);
+}
+
+static void draw_smeter(void)
+{
+    draw_smeter_at(42);
 }
 
 /* Stock scope 0x0802f4f0: columns smoothed 0.2 new + 0.8 old, filled from the bottom.
@@ -950,7 +1062,12 @@ static void draw_labels(const char *const labels[4])
 static void draw_panel(void)
 {
     char t[8];
-    draw_labels(softkey_labels[wp.page]);
+    const char *lbl[4];
+    for (int k = 0; k < 4; k++)
+        lbl[k] = softkey_labels[wp.page][k];
+    if (wp.page == 5)
+        lbl[3] = TR("SETT", "МЕНЮ");
+    draw_labels(lbl);
     snprintf(t, sizeof t, "[%d/%d]", wp.page + 1, NUM_PAGES);
     lcd_fill(6, 45, 5 + lcd_text_width(&font8, t), 45 + font8.height - 1, false);
     lcd_text_f(&font8, 6, 45, t, false);
@@ -1023,10 +1140,10 @@ static char csn_char(int i)
 static void draw_csn(bool blink)
 {
     lcd_clear();
-    text_in_rect("CALL SIGN EDITOR", 0, 0, 127, 8);
-    lcd_text_f(&font8, 0, 55, "QUIT", false);
-    lcd_text_f(&font8, 51, 55, "BACK", false);
-    lcd_text_f(&font8, 104, 55, "SAVE", false);
+    text_in_rect(TR("CALL SIGN EDITOR", "ПОЗЫВНОЙ"), 0, 0, 127, 8);
+    lcd_text_f(&font8, 0, 55, TR("QUIT", "ВЫХ."), false);
+    lcd_text_f(&font8, 51, 55, TR("BACK", "СТЕР"), false);
+    lcd_text_f(&font8, 104, 55, TR("SAVE", "СОХР"), false);
     lcd_hline(0, 127, 9, true);
     lcd_hline(0, 127, 53, true);
     lcd_text_f(&font16, (128 - lcd_text_width(&font16, csn_buf)) / 2, 12, csn_buf, false);
@@ -1057,7 +1174,7 @@ static void csn_key(int code)
         state = menu_back ? UI_MENU : UI_MAIN;
         menu_back = false;
         if (settings_write_callsign(csn_buf) < 0)
-            msgbox("ERROR", "CAN'T SAVE!");
+            msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
     }
 }
 
@@ -1125,10 +1242,14 @@ static void setting_set(const setting_t *s, int v)
     }
     if (s == &set_eq_low || s == &set_eq_mid || s == &set_eq_high)
         audio_set_mic_eq(mic_eq[0] - 12, mic_eq[1] - 12, mic_eq[2] - 12);
+    if (s == &set_rx_eq_low || s == &set_rx_eq_mid || s == &set_rx_eq_high)
+        apply_rx_eq();
     if (s == &set_comp)
         audio_set_comp(comp_level);
     if (s == &set_am_drive)
         audio_set_am_drive(am_drive);
+    if (s == &set_am_tx)
+        audio_set_am_type(am_tx_type);
     if (s == &set_mic_gain)
         param2.mic_gain = mic_gain > 30 ? 30 : mic_gain;   /* stock block: stock range only */
     if (s == &set_agc)
@@ -1163,7 +1284,7 @@ static void commit_setting(const setting_t *s, int value, int orig)
     if (s == &set_mic_gain && err >= 0)
         err = settings_save_param2();
     if (err < 0)
-        msgbox("ERROR", "CAN'T SAVE!");
+        msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
 }
 
 static void close_edit(bool save)
@@ -1179,37 +1300,58 @@ static void close_edit(bool save)
 /* Value text of a setting. */
 static void setting_text(const setting_t *s, int val, char *v, size_t n)
 {
-    if (s->names)
-        snprintf(v, n, "%s", s->names[val - s->min]);
+    const char *const *names = ui_lang == LANG_RU && s->names_ru ? s->names_ru : s->names;
+    if (names)
+        snprintf(v, n, "%s", names[val - s->min]);
     else if (!strcmp(s->fmt, "%k"))
-        snprintf(v, n, "%d.%dkHz", val / 10, val % 10);
+        snprintf(v, n, "%d.%d%s", val / 10, val % 10, TR("kHz", "кГц"));
     else if (!strcmp(s->fmt, "%z"))
         snprintf(v, n, "%d.%dx", val / 10, val % 10);
     else if (!strcmp(s->fmt, "%e"))
-        snprintf(v, n, "%+ddB", val - 12);
+        snprintf(v, n, "%+d%s", val - 12, TR("dB", "дБ"));
     else if (!strcmp(s->fmt, "%o"))
-        snprintf(v, n, val ? "%d" : "OFF", val);
+        val ? snprintf(v, n, "%d", val) : snprintf(v, n, "%s", TR("OFF", "ВЫКЛ"));
     else if (!strcmp(s->fmt, "%r"))
         snprintf(v, n, "%+d", val - (s->min + s->max) / 2);
     else if (!strcmp(s->fmt, "%p"))
         snprintf(v, n, "%c%d.%02dppm", val < 0 ? '-' : '+', abs(val) / 100, abs(val) % 100);
     else if (!strcmp(s->fmt, "%a"))
-        snprintf(v, n, val ? "%d dB" : "AUTO", val);
+        val ? snprintf(v, n, "%d %s", val, TR("dB", "дБ")) : snprintf(v, n, "%s", TR("AUTO", "АВТО"));
     else if (!strcmp(s->fmt, "%h"))
-        snprintf(v, n, "%d.%ddB", val / 2, val % 2 * 5);
+        snprintf(v, n, "%d.%d%s", val / 2, val % 2 * 5, TR("dB", "дБ"));
+    else if (!strcmp(s->fmt, "%H"))
+        snprintf(v, n, "%d %s", val, TR("Hz", "Гц"));
+    else if (!strcmp(s->fmt, "%M"))
+        snprintf(v, n, "%d %s", val, TR("ms", "мс"));
+    else if (!strcmp(s->fmt, "%W"))
+        snprintf(v, n, "%d %s", val, TR("WPM", "зн/м"));
     else
         snprintf(v, n, s->fmt, val);
 }
 
+static const char *setting_menu_label(const setting_t *s);
+
+static void draw_mw_mc_labels(bool mc)
+{
+    const char *lbl[4] = {TR("QUIT", "ВЫХ."), " ", " ",
+                         mc ? TR("CLR", "СБР") : TR("SAVE", "СОХР")};
+    draw_labels(lbl);
+}
+
 static void draw_edit(bool blink)
 {
-    char v[20];
+    char v[20], l[24];
+    const char *ml = ui_lang == LANG_RU ? setting_menu_label(edit) : NULL;
+    if (ml)
+        snprintf(l, sizeof l, "%s:", ml);
+    else
+        snprintf(l, sizeof l, "%s", edit->label);
     lcd_fill(0, 31, 127, 38, false);
     if (blink)
-        lcd_text_f(&font8, 3, 31, edit->label, false);
+        lcd_text_f(&font8, 3, 31, l, false);
     setting_text(edit, edit_value, v, sizeof v);
-    lcd_text_f(&font8, 3 + lcd_text_width(&font8, edit->label), 31, v, false);
-    draw_labels(mw_labels);             /* QUIT · · SAVE (stock 0x08038c8c) */
+    lcd_text_f(&font8, 3 + lcd_text_width(&font8, l), 31, v, false);
+    draw_mw_mc_labels(false);           /* QUIT · · SAVE (stock 0x08038c8c) */
 }
 
 static void popup(const char *text)
@@ -1230,7 +1372,7 @@ static void open_mc(void)
     if (ch < 0)
         ch = memory_find(0, 1);
     if (ch < 0) {
-        msgbox("INFO", "NO VALID MOMOEY!");     /* sic, as stock */
+        msgbox(TR("INFO", "ИНФО"), TR("NO VALID MOMOEY!", "ПАМЯТЬ ПУСТА!"));     /* sic, as stock */
         return;
     }
     dlg_ch = ch;
@@ -1282,11 +1424,13 @@ static void open_version(void)
 #define VER_VIS  5                      /* visible rows: no soft-key bar on this screen */
 static void ver_row(int i, char *v, size_t n, const char **label)
 {
-    static const char *const labels[VER_ROWS] = {"DATE", "DSP LOAD", "DSP RESETS",
-                                                 "EEPROM", "I2C"};
+    static const lstr_t labels[VER_ROWS] = {
+        L("DATE", "ДАТА"), L("DSP LOAD", "НАГР. DSP"), L("DSP RESETS", "СБОИ DSP"),
+        L("EEPROM", "EEPROM"), L("I2C", "I2C")
+    };
     static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     static const char date[] = __DATE__, time[] = __TIME__;   /* "Nov 13 2026", "12:56:03" */
-    *label = labels[i];
+    *label = tr(labels[i]);
     switch (i) {
     case 0: {
         int m = 0;
@@ -1305,10 +1449,13 @@ static void ver_row(int i, char *v, size_t n, const char **label)
     case 2: {
         uint32_t resets, first;
         audio_dsp_faults(&resets, &first);
-        snprintf(v, n, "%lu", (unsigned long)resets);
+        if (resets)
+            snprintf(v, n, "%lu (%lu)", (unsigned long)resets, (unsigned long)first);
+        else
+            snprintf(v, n, "0");
         break;
     }
-    case 3: snprintf(v, n, ee_ok ? "OK" : "DEFAULTS"); break;
+    case 3: snprintf(v, n, ee_ok ? "OK" : TR("DEFAULTS", "УМОЛЧ.")); break;
     default: snprintf(v, n, "%s", ver_i2c[0] ? ver_i2c : "OK"); break;
     }
 }
@@ -1407,7 +1554,7 @@ static void cal_close(bool save)
     radio_tx_stop();
     if (save) {
         if (settings_save_settings() < 0)
-            msgbox("ERROR", "CAN'T SAVE!");
+            msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
     } else {
         stock_settings.tx_dc_i = cal_orig_dc[0];
         stock_settings.tx_dc_q = cal_orig_dc[1];
@@ -1502,27 +1649,31 @@ static void menu_chevron_left(int x, int cy, bool on);
 
 static void draw_txcal(void)
 {
-    static const char *const l_cal[4] = {"BACK", "TX", "CLR", "SAVE"};     /* stock: QUIT */
-    static const char *const l_ask[4] = {"NO", " ", " ", "YES"};
-    static const char *const label[CAL_ROWS] = {"CARRIER I", "CARRIER Q", "AMPLITUDE", "PHASE"};
+    const char *const l_cal[4] = {TR("BACK", "НАЗАД"), "TX", TR("CLR", "СБР"), TR("SAVE", "СОХР")};
+    const char *const l_ask[4] = {TR("NO", "НЕТ"), " ", " ", TR("YES", "ДА")};
+    const lstr_t label[CAL_ROWS] = {
+        L("CARRIER I", "НЕСУЩАЯ I"), L("CARRIER Q", "НЕСУЩАЯ Q"),
+        L("AMPLITUDE", "АМПЛИТУДА"), L("PHASE", "ФАЗА"),
+    };
     static const char *const mag_names[4] = {"x1", "x10", "x100", "x1000"};
     char t[20];
     lcd_clear();
     /* title bar: name + band left, MAG and the TX flag right */
-    lcd_fill(0, 0, 127, 9, true);
-    snprintf(t, sizeof t, "TX IQ %s", cal_band_names[cal_band]);
+    lcd_fill(0, 0, 127, 8, true);
+    snprintf(t, sizeof t, TR("TX IQ %s", "КАЛ. IQ %s"), cal_band_names[cal_band]);
     lcd_text_f(&font8, 3, 1, t, true);
     int x = 125;
     if (txing) {
         int w = lcd_text_width(&font8, "TX");
-        lcd_fill(123 - w, 1, 126, 8, false);
+        lcd_fill(123 - w, 1, 126, 7, false);
         lcd_text_f(&font8, 125 - w, 1, "TX", false);
         x = 120 - w;
     }
     lcd_text_f(&font8, x - lcd_text_width(&font8, mag_names[cal_mag]), 1, mag_names[cal_mag], true);
 
     if (cal_confirm) {
-        lcd_text_f(&font8, (128 - lcd_text_width(&font8, "SAVE CHANGES?")) / 2, 24, "SAVE CHANGES?", false);
+        const char *ask = TR("SAVE CHANGES?", "СОХРАНИТЬ?");
+        lcd_text_f(&font8, (128 - lcd_text_width(&font8, ask)) / 2, 24, ask, false);
         draw_labels(l_ask);
         return;
     }
@@ -1532,12 +1683,12 @@ static void draw_txcal(void)
         if (r < CAL_AMP)
             snprintf(t, sizeof t, "%ld", (long)*cal_dc(r));
         else
-            cal_fixed(stock_settings.tx_iq[cal_band][r - CAL_AMP], r == CAL_AMP ? "%" : "deg", t,
-                      sizeof t);
+            cal_fixed(stock_settings.tx_iq[cal_band][r - CAL_AMP],
+                      r == CAL_AMP ? "%" : TR("deg", "гр"), t, sizeof t);
         bool ed = on && cal_edit;       /* editing: only the value box is inverted, with arrows */
         if (on && !ed)
             lcd_fill(0, y, 127, y + 8, true);
-        lcd_text_f(&font8, 4, y + 1, label[r], on && !ed);
+        lcd_text_f(&font8, 4, y + 1, tr(label[r]), on && !ed);
         int w = lcd_text_width(&font8, t);
         if (ed) {
             int bx = 120 - w;
@@ -1552,114 +1703,196 @@ static void draw_txcal(void)
     draw_labels(l_cal);
 }
 
-/* ---- SETTINGS menu (own): categories -> items. The own and advanced settings live here.
+/* ---- SETTINGS menu (own, G90-style vertical menus, EN/RU): category list -> item list ->
+ * submenus / editor.
+ *   root: RECEIVE / TRANSMIT / CW / DISPLAY / SYSTEM / CALIBRATION
  *   tune encoder: cursor (wraps); while editing: value (fast spin = x10 on wide ranges)
- *   TUNE push / F4: open a category, edit a value in place, toggle an ON/OFF item, open CSN / VER
- *   F1: back (category list -> main screen); while editing: QUIT (old value back)
+ *   TUNE push / F4: open category or submenu, toggle 2-option items at once, open editor / OK
+ *   TUNE push hold (0.5 s) / F1: back / cancel (editor -> submenu -> category -> root -> main screen)
  *   F1 long: leave the menu at once
- * Edited values are applied live; SAVE (F4 / TUNE push) stores them like the stock setting
- * editor. The cursor position survives closing the menu. PTT / CAT PTT transmit from the menu
- * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking; keys are
- * ignored in TX as everywhere, the tune encoder still edits. ---- */
-typedef enum { MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL } mi_kind_t;
+ * Edited values are applied live; OK (F4 / TUNE push) stores them like the stock setting editor.
+ * Cursor positions per category survive closing; opening SETTINGS always starts at the root
+ * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
+ * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
+struct mcat;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET } mi_kind_t;
 typedef struct {
-    const char *label;
+    lstr_t label;
     mi_kind_t kind;
-    const setting_t *s;
+    const void *arg;                    /* MI_SET -> setting_t *, MI_SUB -> mcat_t * */
 } mitem_t;
-typedef struct {
-    const char *name;
+typedef struct mcat {
+    lstr_t name;
     const mitem_t *items;
     int n;
 } mcat_t;
 
+#define MCAT(en, ru, a) {L(en, ru), a, (int)(sizeof a / sizeof a[0])}
+
+static const mitem_t mi_rx_filt[] = {
+    {L("SSB FILTER", "SSB ФИЛЬТР"), MI_SET, &set_filt[FILT_SSB]},
+    {L("DATA FILTER", "DATA ФИЛЬТР"), MI_SET, &set_filt[FILT_DATA]},
+    {L("AM FILTER", "AM ФИЛЬТР"), MI_SET, &set_filt[FILT_AM]},
+    {L("NFM FILTER", "NFM ФИЛЬТР"), MI_SET, &set_filt[FILT_NFM]},
+    {L("LOW CUT", "НИЗК. СРЕЗ"), MI_SET, &set_low_cut},
+};
+static const mcat_t cat_rx_filt = MCAT("FILTERS", "ФИЛЬТРЫ", mi_rx_filt);
+
+static const mitem_t mi_rx_eq[] = {
+    {L("EQ 300Hz", "ЭКВ 300 Гц"), MI_SET, &set_rx_eq_low},
+    {L("EQ 1.2kHz", "ЭКВ 1.2 кГц"), MI_SET, &set_rx_eq_mid},
+    {L("EQ 2.5kHz", "ЭКВ 2.5 кГц"), MI_SET, &set_rx_eq_high},
+};
+static const mcat_t cat_rx_eq = MCAT("RX EQ", "ЭКВ ПРМ", mi_rx_eq);
+
 static const mitem_t mi_rx[] = {
-    {"SSB FILTER", MI_SET, &set_filt[FILT_SSB]}, {"DATA FILTER", MI_SET, &set_filt[FILT_DATA]},
-    {"AM FILTER", MI_SET, &set_filt[FILT_AM]}, {"NFM FILTER", MI_SET, &set_filt[FILT_NFM]},
-    {"LOW CUT", MI_SET, &set_low_cut}, {"AGC", MI_SET, &set_agc},
-    {"NOISE REDUCER", MI_SET, &set_nr}, {"NR LEVEL", MI_SET, &set_nr_level}, {"PREAMP", MI_PREAMP, NULL},
-    {"SQUELCH", MI_SET, &set_sql_on}, {"NFM SQUELCH", MI_SET, &set_sql}, {"SSB SQUELCH", MI_SET, &set_ssb_sql},
+    {L("FILTERS", "ФИЛЬТРЫ"), MI_SUB, &cat_rx_filt},
+    {L("EQUALIZER", "ЭКВ ПРМ"), MI_SUB, &cat_rx_eq},
+    {L("AGC", "АРУ"), MI_SET, &set_agc},
+    {L("NOISE REDUCER", "ШУМОПОД."), MI_SET, &set_nr},
+    {L("NR LEVEL", "УРОВЕНЬ NR"), MI_SET, &set_nr_level},
+    {L("SQUELCH", "ШУМОДАВ"), MI_SET, &set_sql_on},
+    {L("NFM SQUELCH", "ПШ NFM"), MI_SET, &set_sql},
+    {L("SSB SQUELCH", "ПШ SSB"), MI_SET, &set_ssb_sql},
+    {L("PREAMP", "УВЧ"), MI_PREAMP, NULL},
 };
+static const mcat_t cat_rx = MCAT("RECEIVE", "ПРИЁМ", mi_rx);
+
+static const mitem_t mi_tx_eq[] = {
+    {L("EQ 300Hz", "ЭКВ 300 Гц"), MI_SET, &set_eq_low},
+    {L("EQ 1.2kHz", "ЭКВ 1.2 кГц"), MI_SET, &set_eq_mid},
+    {L("EQ 2.5kHz", "ЭКВ 2.5 кГц"), MI_SET, &set_eq_high},
+};
+static const mcat_t cat_tx_eq = MCAT("MIC EQ", "ЭКВ МИК", mi_tx_eq);
+
 static const mitem_t mi_tx[] = {
-    {"TX POWER", MI_SET, &set_tx_power}, {"MIC GAIN", MI_SET, &set_mic_gain},
-    {"AM DRIVE", MI_SET, &set_am_drive}, {"COMPRESSOR", MI_SET, &set_comp}, {"EQ 300Hz", MI_SET, &set_eq_low},
-    {"EQ 1200Hz", MI_SET, &set_eq_mid}, {"EQ 2500Hz", MI_SET, &set_eq_high},
+    {L("TX POWER", "МОЩНОСТЬ"), MI_SET, &set_tx_power},
+    {L("MIC GAIN", "УСИЛ. МИК"), MI_SET, &set_mic_gain},
+    {L("AM TX TYPE", "ТИП AM"), MI_SET, &set_am_tx},
+    {L("AM DRIVE", "УРОВЕНЬ AM"), MI_SET, &set_am_drive},
+    {L("COMPRESSOR", "КОМПРЕССОР"), MI_SET, &set_comp},
+    {L("MIC EQ", "ЭКВ МИК"), MI_SUB, &cat_tx_eq},
 };
+static const mcat_t cat_tx = MCAT("TRANSMIT", "ПЕРЕДАЧА", mi_tx);
+
 static const mitem_t mi_cw[] = {
-    {"KEY SPEED", MI_SET, &set_key_speed}, {"KEY MODE", MI_SET, &set_key_mode},
-    {"IAMBIC", MI_SET, &set_iambic}, {"DOT:DASH", MI_SET, &set_cw_ratio},
-    {"CW TONE", MI_SET, &set_cw_tone}, {"CW FILTER", MI_SET, &set_cw_flt},
-    {"QSK", MI_QSK, NULL}, {"QSK DELAY", MI_SET, &set_qsk_time},
-    {"DECODER", MI_SET, &set_cw_dec}, {"DECODER LEVEL", MI_SET, &set_cw_dec_lvl},
+    {L("KEY SPEED", "СКОРОСТЬ"), MI_SET, &set_key_speed},
+    {L("KEY MODE", "РЕЖ. КЛЮЧА"), MI_SET, &set_key_mode},
+    {L("IAMBIC", "ЯМБИК"), MI_SET, &set_iambic},
+    {L("DOT:DASH", "ТЧК:ТИРЕ"), MI_SET, &set_cw_ratio},
+    {L("CW TONE", "ТОН CW"), MI_SET, &set_cw_tone},
+    {L("CW FILTER", "ФИЛЬТР CW"), MI_SET, &set_cw_flt},
+    {L("QSK", "QSK"), MI_QSK, NULL},
+    {L("QSK DELAY", "ЗАД. QSK"), MI_SET, &set_qsk_time},
+    {L("DECODER", "ДЕКОДЕР"), MI_SET, &set_cw_dec},
+    {L("DEC LEVEL", "ПОРОГ ДЕК."), MI_SET, &set_cw_dec_lvl},
 };
+static const mcat_t cat_cw = MCAT("CW", "CW", mi_cw);
+
 static const mitem_t mi_disp[] = {
-    {"SCOPE", MI_SET, &set_disp}, {"SCOPE ZOOM", MI_SET, &set_zoom}, {"CONTRAST", MI_SET, &set_contrast},
+    {L("SCOPE", "СПЕКТР"), MI_SET, &set_disp},
+    {L("SCOPE ZOOM", "МАСШТАБ"), MI_SET, &set_zoom},
+    {L("CONTRAST", "КОНТРАСТ"), MI_SET, &set_contrast},
 };
+static const mcat_t cat_disp = MCAT("DISPLAY", "ЭКРАН", mi_disp);
+
 static const mitem_t mi_sys[] = {
-    {"KEY BEEP", MI_BEEP, NULL}, {"BANDS", MI_BANDS, NULL}, {"CALL SIGN", MI_CSN, NULL},
-    {"VERSION", MI_VER, NULL},
+    {L("LANGUAGE", "ЯЗЫК"), MI_SET, &set_lang},
+    {L("KEY BEEP", "ЗВУК КНОП."), MI_BEEP, NULL},
+    {L("BANDS", "ДИАПАЗОНЫ"), MI_BANDS, NULL},
+    {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
+    {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
+    {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
 };
+static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
+
 static const mitem_t mi_cal[] = {
-    {"TX IQ CAL", MI_TXCAL, NULL}, {"FREQ CAL", MI_SET, &set_freq_cal},
+    {L("TX IQ CAL", "КАЛ. TX IQ"), MI_TXCAL, NULL},
+    {L("FREQ CAL", "ЧАСТОТА"), MI_SET, &set_freq_cal},
 };
-#define MCAT(n, a) {n, a, (int)(sizeof a / sizeof a[0])}
-static const mcat_t menu_cats[] = {
-    MCAT("RX", mi_rx), MCAT("TX", mi_tx), MCAT("CW", mi_cw), MCAT("DISPLAY", mi_disp),
-    MCAT("SYSTEM", mi_sys), MCAT("CAL", mi_cal),
-};
+static const mcat_t cat_cal = MCAT("CALIBRATION", "КАЛИБРОВКА", mi_cal);
+
+#define MENU_CATS    6
 #define MENU_CAT_CAL 5
-#define MENU_CATS ((int)(sizeof menu_cats / sizeof menu_cats[0]))
-#define MENU_ROWS 4
+#define MENU_ROWS    5
+static const mcat_t *const menu_cats[MENU_CATS] = {
+    &cat_rx, &cat_tx, &cat_cw, &cat_disp, &cat_sys, &cat_cal
+};
 
-static int menu_level;                  /* 0 categories, 1 items */
-static int menu_cat;                    /* category cursor / open category */
-static int menu_sel, menu_top;          /* item cursor and first visible item row */
+static int menu_root_sel, menu_root_top;
+static int menu_cat = -1;               /* -1 = root category list, 0..MENU_CATS-1 = inside category */
+static int menu_cat_sel[MENU_CATS], menu_cat_top[MENU_CATS];
+static const mcat_t *menu_sub;
+static int menu_sub_sel, menu_sub_top;
 static bool menu_editing;
+static bool menu_reset_ask;             /* SYSTEM > FACTORY RESET: "RESET ALL SETTINGS?" on screen */
+static int menu_ed_top;
 
-static int menu_count(void)
+static const mcat_t *menu_cat_cur(void)
 {
-    return menu_level ? menu_cats[menu_cat].n : MENU_CATS;
-}
-
-static int *menu_cursor_var(void)
-{
-    return menu_level ? &menu_sel : &menu_cat;
-}
-
-static int menu_first_row(void)
-{
-    return menu_level ? menu_top : (menu_cat >= MENU_ROWS ? menu_cat - MENU_ROWS + 1 : 0);
+    return menu_sub ? menu_sub : menu_cats[menu_cat];
 }
 
 static void menu_cursor(int d)
 {
-    int n = menu_count(), *c = menu_cursor_var();
-    *c = ((*c + d) % n + n) % n;
-    if (menu_level) {
-        if (menu_sel < menu_top)
-            menu_top = menu_sel;
-        else if (menu_sel >= menu_top + MENU_ROWS)
-            menu_top = menu_sel - MENU_ROWS + 1;
-    }
+    int n = menu_cat < 0 ? MENU_CATS : menu_cat_cur()->n;
+    int *sel = menu_cat < 0 ? &menu_root_sel : menu_sub ? &menu_sub_sel : &menu_cat_sel[menu_cat];
+    int *top = menu_cat < 0 ? &menu_root_top : menu_sub ? &menu_sub_top : &menu_cat_top[menu_cat];
+    *sel = ((*sel + d) % n + n) % n;
+    if (*sel < *top)
+        *top = *sel;
+    else if (*sel >= *top + MENU_ROWS)
+        *top = *sel - MENU_ROWS + 1;
 }
 
-static void menu_open_cat(int c)
+static void open_menu_at(int cat)
 {
-    menu_cat = c;
-    menu_level = 1;
-    menu_sel = menu_top = 0;
+    menu_cat = cat;
+    menu_sub = NULL;
+    menu_editing = false;
+    menu_reset_ask = false;
+    panel_until = 0;
+    state = UI_MENU;
 }
 
 static void open_menu(void)
 {
-    state = UI_MENU;                    /* back where the user left it */
-    menu_editing = false;
-    panel_until = 0;
+    open_menu_at(-1);
+}
+
+/* Translated menu label of a setting (for the stock-style one-line editor), NULL if none. */
+static const char *setting_menu_label(const setting_t *s)
+{
+    for (int c = 0; c < MENU_CATS; c++)
+        for (int i = 0; i < menu_cats[c]->n; i++) {
+            const mitem_t *it = &menu_cats[c]->items[i];
+            if (it->kind == MI_SET && it->arg == s)
+                return tr(it->label);
+            if (it->kind == MI_SUB) {
+                const mcat_t *sub = it->arg;
+                for (int j = 0; j < sub->n; j++)
+                    if (sub->items[j].kind == MI_SET && sub->items[j].arg == s)
+                        return tr(sub->items[j].label);
+            }
+        }
+    return NULL;
 }
 
 static const mitem_t *menu_item(void)
 {
-    return &menu_cats[menu_cat].items[menu_sel];
+    int sel = menu_sub ? menu_sub_sel : menu_cat_sel[menu_cat];
+    return &menu_cat_cur()->items[sel];
+}
+
+static bool menu_is_toggle(const mitem_t *it)
+{
+    if (it->kind == MI_PREAMP || it->kind == MI_QSK || it->kind == MI_BEEP || it->kind == MI_BANDS)
+        return true;
+    if (it->kind == MI_SET) {
+        const setting_t *s = it->arg;
+        return s->names && s->max - s->min == 1;
+    }
+    return false;
 }
 
 /* The filter that is in use in the current mode (marked in the list). */
@@ -1682,16 +1915,17 @@ static void trim(char *s)
 
 static void menu_value(const mitem_t *it, char *v, size_t n)
 {
-    if (it->s) {
-        setting_text(it->s, menu_editing && it->s == edit ? edit_value : setting_get(it->s), v, n);
+    if (it->kind == MI_SET) {
+        const setting_t *s = it->arg;
+        setting_text(s, menu_editing && s == edit ? edit_value : setting_get(s), v, n);
         trim(v);
         return;
     }
     switch (it->kind) {
-    case MI_PREAMP: snprintf(v, n, cur()->flags & 1 ? "ON" : "OFF"); break;
-    case MI_QSK: snprintf(v, n, wp.flags & WP_FLAG_QSK ? "ON" : "OFF"); break;
-    case MI_BEEP: snprintf(v, n, wp.flags & WP_FLAG_BEEP ? "ON" : "OFF"); break;
-    case MI_BANDS: snprintf(v, n, wp.flags & WP_FLAG_FULLBAND ? "FULL" : "HAM"); break;
+    case MI_PREAMP: snprintf(v, n, "%s", cur()->flags & 1 ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ")); break;
+    case MI_QSK: snprintf(v, n, "%s", wp.flags & WP_FLAG_QSK ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ")); break;
+    case MI_BEEP: snprintf(v, n, "%s", wp.flags & WP_FLAG_BEEP ? TR("ON", "ВКЛ") : TR("OFF", "ВЫКЛ")); break;
+    case MI_BANDS: snprintf(v, n, "%s", wp.flags & WP_FLAG_FULLBAND ? TR("FULL", "ВСЕ") : TR("HAM", "ЛЮБ")); break;
     default: v[0] = 0; break;
     }
 }
@@ -1711,95 +1945,196 @@ static void menu_chevron_left(int x, int cy, bool on)
             lcd_pixel(x + k, y, on);
 }
 
-/* List screens (SETTINGS, VERSION): inverted title bar, text left; on the right "TX" while
+/* List screens (submenus, VERSION): inverted title bar, text left; on the right "TX" while
  * transmitting, else "pos/n" (pos 0 = none). */
 static void draw_list_title(const char *text, int pos, int n)
 {
     char t[12];
-    lcd_fill(0, 0, 127, 9, true);
-    lcd_text_f(&font8, 3, 1, text, true);
+    lcd_fill(0, 0, 127, 7, true);       /* bar 0..7, row 8 stays blank above the list */
+    lcd_text_f(&font8, 3, 0, text, true);
     if (txing) {
         int w = lcd_text_width(&font8, "TX");
-        lcd_fill(123 - w, 1, 126, 8, false);
-        lcd_text_f(&font8, 125 - w, 1, "TX", false);
+        lcd_fill(123 - w, 0, 126, 7, false);
+        lcd_text_f(&font8, 125 - w, 0, "TX", false);
     } else if (pos) {
         snprintf(t, sizeof t, "%d/%d", pos, n);
-        lcd_text_f(&font8, 125 - lcd_text_width(&font8, t), 1, t, true);
+        lcd_text_f(&font8, 125 - lcd_text_width(&font8, t), 0, t, true);
     }
 }
 
-/* Scroll bar at the right edge of the MENU_ROWS list rows (y 11..46), if needed. */
-static void draw_scrollbar(int top, int n, int rows)
+/* Scroll bar at the right edge of the list rows, starting at y0, if needed. */
+static void draw_scrollbar_at(int y0, int top, int n, int rows)
 {
     if (n <= rows)
         return;
     int h = rows * 9 - 1;
-    for (int y = 11; y <= 11 + h; y += 2)
+    for (int y = y0; y <= y0 + h; y += 2)
         lcd_pixel(126, y, true);
     int th = h * rows / n < 4 ? 4 : h * rows / n;
-    int ty = 11 + (h + 1 - th) * top / (n - rows);
+    int ty = y0 + (h + 1 - th) * top / (n - rows);
     lcd_fill(125, ty, 127, ty + th - 1, true);
+}
+
+static void draw_scrollbar(int top, int n, int rows)
+{
+    draw_scrollbar_at(11, top, n, rows);
+}
+
+static void draw_menu_footer(const char *left, const char *mid_l, const char *mid_r, const char *right)
+{
+    lcd_hline(0, 127, 55, true);
+    if (left)
+        lcd_text_f(&font8, 2, 57, left, false);
+    if (mid_l)
+        lcd_text_f(&font8, 32 + (32 - lcd_text_width(&font8, mid_l)) / 2, 57, mid_l, false);
+    if (txing) {
+        lcd_fill(57, 56, 70, 63, true);
+        lcd_text_f(&font8, 58, 57, "TX", true);
+    }
+    if (mid_r)
+        lcd_text_f(&font8, 64 + (32 - lcd_text_width(&font8, mid_r)) / 2, 57, mid_r, false);
+    if (right)
+        lcd_text_f(&font8, 126 - lcd_text_width(&font8, right), 57, right, false);
+}
+
+static void draw_menu_editor(void)
+{
+    char v[24];
+    const mitem_t *it = menu_item();
+    const char *const *names = ui_lang == LANG_RU && edit->names_ru ? edit->names_ru : edit->names;
+    if (names) {
+        int n = edit->max - edit->min + 1;
+        int sel = edit_value - edit->min;
+        if (sel < menu_ed_top)
+            menu_ed_top = sel;
+        else if (sel >= menu_ed_top + MENU_ROWS)
+            menu_ed_top = sel - MENU_ROWS + 1;
+        if (menu_ed_top > n - MENU_ROWS)
+            menu_ed_top = n > MENU_ROWS ? n - MENU_ROWS : 0;
+        if (menu_ed_top < 0)
+            menu_ed_top = 0;
+
+        draw_list_title(tr(it->label), sel + 1, n);
+        int x1 = n > MENU_ROWS ? 122 : 127;
+        for (int r = 0; r < MENU_ROWS && menu_ed_top + r < n; r++) {
+            int i = menu_ed_top + r, y = 9 + 9 * r;
+            bool on = i == sel;
+            if (on)
+                lcd_fill(0, y, x1, y + 8, true);
+            snprintf(v, sizeof v, "%s", names[i]);
+            trim(v);
+            lcd_text_f(&font8, 5, y + 1, v, on);
+            if (edit->min + i == edit_orig)
+                lcd_fill(x1 - 5, y + 3, x1 - 3, y + 5, !on);
+        }
+        draw_scrollbar_at(9, menu_ed_top, n, MENU_ROWS);
+        draw_menu_footer(TR("CANCEL", "ОТМЕНА"), NULL, NULL, TR("OK", "ОК"));
+        return;
+    }
+
+    draw_list_title(tr(it->label), 0, 0);
+    setting_text(edit, edit_value, v, sizeof v);
+    trim(v);
+    lcd_text_f(&font16, (128 - lcd_text_width(&font16, v)) / 2, 13, v, false);
+
+    const int x0 = 8, x1 = 119, y0 = 33, y1 = 38, w = x1 - x0;
+    lcd_rect(x0, y0, x1, y1, true);
+    int px = x0 + (edit_value - edit->min) * w / (edit->max - edit->min);
+    bool bipolar = edit->min < 0 || (edit->fmt && (!strcmp(edit->fmt, "%e") || !strcmp(edit->fmt, "%r")));
+    if (bipolar) {
+        int z = edit->min < 0 ? 0 : (edit->min + edit->max) / 2;
+        int pc = x0 + (z - edit->min) * w / (edit->max - edit->min);
+        int a = px < pc ? px : pc, b = px < pc ? pc : px;
+        if (b > a)
+            lcd_fill(a < x0 + 1 ? x0 + 1 : a, y0 + 1, b > x1 - 1 ? x1 - 1 : b, y1 - 1, true);
+        lcd_fill(pc, y0 - 2, pc, y1, true);
+    } else if (px > x0) {
+        lcd_fill(x0 + 1, y0 + 1, px > x1 - 1 ? x1 - 1 : px, y1 - 1, true);
+    }
+    for (int k = 0; k <= 10; k++) {
+        int x = x0 + k * w / 10;
+        lcd_fill(x, y1 + 2, x, y1 + (k % 5 == 0 ? 4 : 3), true);
+    }
+    setting_text(edit, edit->min, v, sizeof v);
+    trim(v);
+    lcd_text_f(&font8, x0, 45, v, false);
+    setting_text(edit, edit->max, v, sizeof v);
+    trim(v);
+    lcd_text_f(&font8, x1 + 1 - lcd_text_width(&font8, v), 45, v, false);
+    draw_menu_footer(TR("CANCEL", "ОТМЕНА"), NULL, NULL, TR("OK", "ОК"));
 }
 
 static void draw_menu(void)
 {
-    static const char *const l_cat[4] = {"EXIT", " ", " ", "OPEN"};
-    static const char *const l_item[4] = {"BACK", " ", " ", "EDIT"};
-    static const char *const l_tog[4] = {"BACK", " ", " ", "SET"};
-    static const char *const l_open[4] = {"BACK", " ", " ", "OPEN"};
-    char t[28], v[20];
-    int n = menu_count(), top = menu_first_row(), sel = *menu_cursor_var();
-
+    char t[32], v[24];
     lcd_clear();
-    /* title bar: path left, TX flag / cursor position right */
-    snprintf(t, sizeof t, menu_level ? "SETTINGS>%s" : "SETTINGS", menu_cats[menu_cat].name);
-    draw_list_title(t, 0, 0);
-
-    for (int r = 0; r < MENU_ROWS && top + r < n; r++) {
-        int i = top + r, y = 11 + 9 * r;
-        bool on = i == sel;
-        bool editing = on && menu_editing;
-        if (on && !editing)
-            lcd_fill(0, y, 121, y + 8, true);
-        if (!menu_level) {
-            lcd_text_f(&font8, 4, y + 1, menu_cats[i].name, on);
-            menu_chevron(115, y + 4, !on);
-            continue;
-        }
-        const mitem_t *it = &menu_cats[menu_cat].items[i];
-        if (it->s && it->s == active_filter())      /* the filter in use: dot before the label */
-            lcd_fill(0, y + 3, 1, y + 5, !on || editing);
-        lcd_text_f(&font8, 4, y + 1, it->label, on && !editing);
-        if (it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL) {
-            menu_chevron(115, y + 4, !on);
-            continue;
-        }
-        menu_value(it, v, sizeof v);
-        int w = lcd_text_width(&font8, v);
-        if (editing) {
-            /* only the value is inverted, as a spin box with arrows where it can still move */
-            int bx = 115 - w;
-            lcd_fill(bx - 6, y, 121, y + 8, true);
-            lcd_text_f(&font8, bx, y + 1, v, true);
-            if (edit_value > edit->min)
-                menu_chevron_left(bx - 5, y + 4, false);
-            if (edit_value < edit->max)
-                menu_chevron(117, y + 4, false);
-        } else {
-            lcd_text_f(&font8, 119 - w, y + 1, v, on);
-        }
-    }
-
-    draw_scrollbar(top, n, MENU_ROWS);
-
     if (menu_editing) {
-        draw_labels(mw_labels);                     /* QUIT · · SAVE */
-    } else if (!menu_level) {
-        draw_labels(l_cat);
-    } else {
-        mi_kind_t k = menu_item()->kind;
-        draw_labels(k == MI_SET ? l_item : k == MI_CSN || k == MI_VER || k == MI_TXCAL ? l_open : l_tog);
+        draw_menu_editor();
+        return;
     }
+    if (menu_reset_ask) {
+        draw_list_title(TR("FACTORY RESET", "СБРОС НАСТРОЕК"), 0, 0);
+        static const lstr_t ask[3] = {L("RESET ALL SETTINGS?", "СБРОСИТЬ НАСТРОЙКИ?"),
+                                      L("MEMORIES AND", "ПАМЯТЬ И КАЛИБРОВКА"), L("CALIBRATION STAY", "ОСТАНУТСЯ")};
+        for (int k = 0; k < 3; k++)
+            lcd_text_f(&font8, (128 - lcd_text_width(&font8, tr(ask[k]))) / 2, 16 + 11 * k, tr(ask[k]), false);
+        draw_menu_footer(TR("NO", "НЕТ"), NULL, NULL, TR("YES", "ДА"));
+        return;
+    }
+
+    if (menu_cat < 0) {
+        draw_list_title(TR("SETTINGS", "НАСТРОЙКИ"), menu_root_sel + 1, MENU_CATS);
+        int x1 = MENU_CATS > MENU_ROWS ? 122 : 127;
+        for (int r = 0; r < MENU_ROWS && menu_root_top + r < MENU_CATS; r++) {
+            int i = menu_root_top + r, y = 9 + 9 * r;
+            bool on = i == menu_root_sel;
+            if (on)
+                lcd_fill(0, y, x1, y + 8, true);
+            lcd_text_f(&font8, 5, y + 1, tr(menu_cats[i]->name), on);
+            menu_chevron(x1 - 6, y + 4, !on);
+        }
+        draw_scrollbar_at(9, menu_root_top, MENU_CATS, MENU_ROWS);
+        draw_menu_footer(TR("EXIT", "ВЫХОД"), NULL, NULL, TR("OPEN", "ОТКР"));
+        return;
+    }
+
+    const mcat_t *c = menu_cat_cur();
+    int n = c->n;
+    int top = menu_sub ? menu_sub_top : menu_cat_top[menu_cat];
+    int sel = menu_sub ? menu_sub_sel : menu_cat_sel[menu_cat];
+    if (menu_sub) {
+        snprintf(t, sizeof t, "%s>%s", tr(menu_cats[menu_cat]->name), tr(c->name));
+        draw_list_title(lcd_text_width(&font8, t) <= 98 ? t : tr(c->name), sel + 1, n);
+    } else {
+        draw_list_title(tr(c->name), sel + 1, n);
+    }
+
+    int x1 = n > MENU_ROWS ? 122 : 127;
+    for (int r = 0; r < MENU_ROWS && top + r < n; r++) {
+        int i = top + r, y = 9 + 9 * r;
+        bool on = i == sel;
+        const mitem_t *it = &c->items[i];
+        if (on)
+            lcd_fill(0, y, x1, y + 8, true);
+        if (it->kind == MI_SET && it->arg == active_filter())
+            lcd_fill(1, y + 3, 2, y + 5, !on);
+        lcd_text_f(&font8, 5, y + 1, tr(it->label), on);
+        if (it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
+            it->kind == MI_RESET) {
+            menu_chevron(x1 - 6, y + 4, !on);
+        } else {
+            menu_value(it, v, sizeof v);
+            int w = lcd_text_width(&font8, v);
+            lcd_text_f(&font8, x1 - 3 - w, y + 1, v, on);
+        }
+    }
+
+    draw_scrollbar_at(9, top, n, MENU_ROWS);
+
+    const mitem_t *it = menu_item();
+    const char *right = it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
+                        it->kind == MI_RESET ? TR("OPEN", "ОТКР") : menu_is_toggle(it) ? TR("TOGG", "ПЕР.") : TR("EDIT", "ИЗМ.");
+    draw_menu_footer(TR("BACK", "НАЗАД"), NULL, NULL, right);
 }
 
 static void menu_end_edit(bool save)
@@ -1813,14 +2148,27 @@ static void menu_end_edit(bool save)
 
 static void menu_activate(void)
 {
-    if (!menu_level) {
-        menu_open_cat(menu_cat);
+    if (menu_cat < 0) {
+        menu_cat = menu_root_sel;
+        menu_sub = NULL;
         return;
     }
     const mitem_t *it = menu_item();
-    if (it->s) {
-        edit = it->s;
-        edit_value = edit_orig = setting_get(it->s);
+    if (it->kind == MI_SUB) {
+        menu_sub = it->arg;
+        menu_sub_sel = menu_sub_top = 0;
+        return;
+    }
+    if (it->kind == MI_SET) {
+        const setting_t *s = it->arg;
+        if (s->names && s->max - s->min == 1) {
+            int cur_v = setting_get(s);
+            commit_setting(s, cur_v == s->min ? s->max : s->min, cur_v);
+            return;
+        }
+        edit = s;
+        edit_value = edit_orig = setting_get(s);
+        menu_ed_top = 0;
         menu_editing = true;
         return;
     }
@@ -1849,18 +2197,59 @@ static void menu_activate(void)
     case MI_TXCAL:
         open_txcal();
         break;
+    case MI_RESET:
+        menu_reset_ask = true;
+        break;
     default:
         break;
     }
 }
 
+/* SYSTEM > FACTORY RESET confirmed: the same defaults as the power-on reset (MODE held), applied
+ * live, back to the main screen. Ignored while transmitting. */
+static void menu_factory_reset(void)
+{
+    if (txing)
+        return;                         /* the question stays until RX */
+    menu_reset_ask = false;
+    int rc = settings_factory_reset();
+    menu_root_sel = menu_root_top = 0;
+    menu_cat = -1;
+    memset(menu_cat_sel, 0, sizeof menu_cat_sel);
+    memset(menu_cat_top, 0, sizeof menu_cat_top);
+    menu_sub = NULL;
+    apply_settings();
+    lcd_backlight(wp.flags & WP_FLAG_BACKLIGHT);
+    msgbox(TR("FACTORY RESET", "СБРОС НАСТРОЕК"), rc < 0 ? TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!") : TR("INIT OK!", "ГОТОВО"));
+}
+
 static void menu_key(int code, bool lng)
 {
+    if (menu_reset_ask) {
+        if (lng && code == KEY_F1) {
+            menu_reset_ask = false;
+            state = UI_MAIN;
+        } else if (code == KEY_F1 || (lng && code == KEY_TUNE_PUSH)) {
+            menu_reset_ask = false;     /* NO; TUNE push alone does not confirm */
+        } else if (!lng && code == KEY_F4) {
+            menu_factory_reset();
+        }
+        return;
+    }
     if (lng) {
         if (code == KEY_F1) {           /* F1 long: straight back to the main screen */
             if (menu_editing)
                 menu_end_edit(false);
             state = UI_MAIN;
+        } else if (code == KEY_TUNE_PUSH) {
+            if (menu_editing)
+                menu_end_edit(false);
+            else if (menu_sub)
+                menu_sub = NULL;
+            else if (menu_cat >= 0)
+                menu_cat = -1;
+            else
+                state = UI_MAIN;
         }
         return;
     }
@@ -1872,8 +2261,10 @@ static void menu_key(int code, bool lng)
         return;
     }
     if (code == KEY_F1) {
-        if (menu_level)
-            menu_level = 0;             /* the category cursor stays on the closed category */
+        if (menu_sub)
+            menu_sub = NULL;
+        else if (menu_cat >= 0)
+            menu_cat = -1;
         else
             state = UI_MAIN;
     } else if (code == KEY_F4 || code == KEY_TUNE_PUSH) {
@@ -1925,7 +2316,10 @@ static void dbg_row(int i, char *v, size_t n, const char **label)
     default: {
         uint32_t resets, first;
         audio_dsp_faults(&resets, &first);
-        snprintf(v, n, "%lu", (unsigned long)resets);
+        if (resets)
+            snprintf(v, n, "%lu (%lu)", (unsigned long)resets, (unsigned long)first);
+        else
+            snprintf(v, n, "0");
         break;
     }
     }
@@ -1983,15 +2377,15 @@ static void softkey(int k, bool lng)
         if (wp.page == 5 && k == 0 && state == UI_MAIN) {   /* FILT long (own): noise reduction on / off */
             nr_on ^= 1;
             apply_nr();
-            popup(nr_on ? "NR ON" : "NR OFF");
+            popup(nr_on ? TR("NR ON", "NR ВКЛ") : TR("NR OFF", "NR ВЫКЛ"));
             if (settings_save_own() < 0)
-                msgbox("ERROR", "CAN'T SAVE!");
+                msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
         }
         if (wp.page == 5 && k == 2 && state == UI_MAIN) {   /* SQL long (own): squelch on / off */
             sql_on ^= 1;
-            popup(sql_on ? "SQL ON" : "SQL OFF");
+            popup(sql_on ? TR("SQL ON", "ПШ ВКЛ") : TR("SQL OFF", "ПШ ВЫКЛ"));
             if (settings_save_own() < 0)
-                msgbox("ERROR", "CAN'T SAVE!");
+                msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
         }
         panel_until = 0;
         return;
@@ -2040,7 +2434,7 @@ static void softkey(int k, bool lng)
     case 23: open_menu(); break;                  /* SETT: SETTINGS menu (own) */
     case 14:                            /* BP */
         wp.flags ^= WP_FLAG_BEEP;
-        popup(wp.flags & WP_FLAG_BEEP ? "BEEP ON" : "BEEP OFF");
+        popup(wp.flags & WP_FLAG_BEEP ? TR("BEEP ON", "ЗВУК ВКЛ") : TR("BEEP OFF", "ЗВУК ВЫКЛ"));
         break;
     case 15:                            /* VER (own screen) */
         open_version();
@@ -2050,10 +2444,10 @@ static void softkey(int k, bool lng)
         break;
     case 17:                            /* BSM */
         wp.flags ^= WP_FLAG_FULLBAND;
-        popup(wp.flags & WP_FLAG_FULLBAND ? "FULL BAND" : "HAM BAND");
+        popup(wp.flags & WP_FLAG_FULLBAND ? TR("FULL BAND", "ВСЕ ЧАСТОТЫ") : TR("HAM BAND", "ЛЮБ. ДИАП."));
         break;
     default:
-        popup("NOT YET");
+        popup(TR("NOT YET", "НЕ ГОТОВО"));
         break;
     }
     panel_until = state == UI_MAIN ? millis() + PANEL_MS : 0;
@@ -2198,9 +2592,9 @@ static void draw_fm(void)
 {
     char s[8];
     lcd_clear();
-    lcd_text_f(&font8, 0, 0, "FM RADIO", false);
+    lcd_text_f(&font8, 0, 0, TR("FM RADIO", "FM РАДИО"), false);
     if (fm_seek_dir)
-        lcd_text_f(&font8, 54, 0, "SEEK", false);
+        lcd_text_f(&font8, 54, 0, TR("SEEK", "ПОИСК"), false);
     snprintf(s, sizeof s, "%3lu", (unsigned long)(wp.fm_freq / 1000000));
     lcd_text_f(&font_fm, 0, 15, s, false);
     snprintf(s, sizeof s, "%lu", (unsigned long)(wp.fm_freq / 100000 % 10));
@@ -2211,7 +2605,7 @@ static void draw_fm(void)
     lcd_hline(77, 81, 44, true);
     lcd_hline(78, 80, 45, true);
     lcd_pixel(79, 46, true);
-    lcd_text_f(&font8, 0, 55, "QUIT   <     >", false);
+    lcd_text_f(&font8, 0, 55, TR("QUIT   <     >", "ВЫХ.   <     >"), false);
 }
 
 static void draw(void)
@@ -2293,11 +2687,11 @@ static void draw(void)
         draw_channel_tag("MW", dlg_ch, blink);
         if (!MEM_VALID(memories[dlg_ch]))
             lcd_bitmap(&icon_e, 99, 33);
-        draw_labels(mw_labels);
+        draw_mw_mc_labels(false);
         break;
     case UI_MC:
         draw_channel_tag("MC", dlg_ch, blink);
-        draw_labels(mc_labels);
+        draw_mw_mc_labels(true);
         break;
     case UI_EDIT:
         draw_edit(blink);
@@ -2309,12 +2703,16 @@ static void draw(void)
             draw_channel_tag("MEMO", wp.mem_ch, true);
         if (panel_until && now < panel_until) {
             draw_panel();
+        } else if (disp_mode == 2) {
+            /* Own: S-meter in BIG SCOPE too (above the spectrum at y 31; drops to y 42 whenever
+             * line 2 is taken by a popup, CW decoder or MEMO tag). */
+            bool line2 = (popup_until && now < popup_until) || cwd || memory_mode();
+            draw_smeter_at(line2 ? 42 : 31);
+            draw_scope(63, line2 ? 15 : 26);
         } else {
-            static const uint8_t scope_h[3] = {15, 22, 34};
             if (disp_mode == 0)
                 draw_smeter();
-            /* BIG SCOPE reaches up to y 29: lower it under the decoder line */
-            draw_scope(63, cwd && disp_mode == 2 ? 23 : scope_h[disp_mode]);
+            draw_scope(63, disp_mode == 0 ? 15 : 22);
         }
         if (state == UI_MSGBOX)
             draw_msgbox();
@@ -2333,13 +2731,13 @@ static void dialog_key(int code)
         rec.flags = (rec.flags & 0x00FF) | 0xAA00;
         state = UI_MAIN;
         if (settings_write_memory(dlg_ch, &rec) < 0)
-            msgbox("ERROR", "CAN'T WRITE MEMORY!");
+            msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
     } else if (code == KEY_F4 && state == UI_MC) {
         vfo_t rec = memories[dlg_ch];
         rec.flags &= 0x00FF;                    /* drop the 0xAA marker */
         state = UI_MAIN;
         if (settings_write_memory(dlg_ch, &rec) < 0) {
-            msgbox("ERROR", "CAN'T WRITE MEMORY!");
+            msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T WRITE MEMORY!", "ОШИБКА ЗАПИСИ!"));
         } else if (memory_mode()) {
             int ch = memory_find(dlg_ch, 1);
             if (ch < 0) {
@@ -2402,11 +2800,21 @@ static void handle_key(int ev)
         } else {
             band_step(dir);
         }
-    } else if (code == KEY_VOL_PUSH && !lng) {
-        wp.flags ^= 0x80;
-        apply_pb0();
-    } else if (code == KEY_TUNE_PUSH && !lng) {
-        panel_until = panel_until && millis() < panel_until ? 0 : millis() + PANEL_MS;
+    } else if (code == KEY_VOL_PUSH) {
+        if (lng) {
+            open_menu();                /* own: hold the volume push 1 s = SETTINGS menu */
+        } else {
+            wp.flags ^= 0x80;
+            apply_pb0();
+        }
+    } else if (code == KEY_TUNE_PUSH) {
+        /* own (stock: open / close the soft-key panel, which F1..F4 open anyway): step digit cursor
+         * over Hz and kHz only (digits 0..5, never MHz): push = one place to the right (smaller
+         * step), hold 0.5 s = one place to the left, both wrap. A digit set to MHz by BAND long
+         * counts as beyond the left end: push goes to 100 kHz, hold wraps to 1 Hz. */
+        int d = *digit();
+        d = d > 5 ? (lng ? 0 : 5) : d + (lng ? 1 : -1);
+        *digit() = d < 0 ? 5 : d > 5 ? 0 : d;
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
         bool open = panel_until && millis() < panel_until;
         panel_until = millis() + PANEL_MS;
@@ -2606,7 +3014,6 @@ void radio_cat_syscal(void)
 {
     if (txing || state != UI_MAIN)
         return;
-    menu_open_cat(MENU_CAT_CAL);
-    open_menu();
+    open_menu_at(MENU_CAT_CAL);
     dirty = true;
 }

@@ -75,30 +75,36 @@ void nr_flush(nr_t *s)
 void nr_reset(nr_t *s)
 {
     nr_flush(s);
+    memset(s->buf, 0, sizeof s->buf);
     memset(s->noise, 0, sizeof s->noise);
     memset(s->s_prev, 0, sizeof s->s_prev);
     memset(s->spp, 0, sizeof s->spp);
     for (int k = 0; k < NR_BINS; k++)
         s->gain[k] = 1.0f;
     s->frames = 0;
-    if (s->gmin <= 0 || !(s->gmin <= 1))
+    if (!(s->gmin > 0 && s->gmin <= 1) || !(s->over >= 1))
         nr_set_level(s, 5);
 }
 
 /* Level 1..10: gain floor -6 .. -24 dB (2 dB per step), noise over-estimation 0 .. +2.5 dB. */
 void nr_set_level(nr_t *s, int level)
 {
+    static const float gmin_tab[NR_LEVEL_MAX] = {
+        0.50118723f, 0.39810717f, 0.31622777f, 0.25118864f, 0.19952623f,
+        0.15848932f, 0.12589254f, 0.10000000f, 0.07943282f, 0.06309573f,
+    };
     level = level < 1 ? 1 : level > NR_LEVEL_MAX ? NR_LEVEL_MAX : level;
-    float db = -4.0f - 2.0f * level;
-    s->gmin = powf(10.0f, db / 20.0f);
+    s->gmin = gmin_tab[level - 1];
     s->over = 1.0f + 0.08f * (level - 1);
 }
 
 /* 2^x for x <= 0 (exp of the SPP), ~1e-4: no floorf call in the interrupt. */
 static inline float exp2_neg(float x)
 {
-    if (x < -60.0f)
+    if (!(x >= -60.0f))
         return 0.0f;
+    if (x > 0.0f)
+        return 1.0f;
     int i = (int)x;                         /* towards zero: i >= x */
     if ((float)i > x)
         i--;
@@ -190,6 +196,8 @@ static void gains(nr_t *s, int k0, int k1)
         float *x = k == 0 ? &b[0] : k == M ? &b[1] : &b[2 * k];
         bool edge = k == 0 || k == M;
         float p = edge ? x[0] * x[0] : x[0] * x[0] + x[1] * x[1];
+        if (!isfinite(p))
+            p = 0.0f;
         float g;
         if (eg) {
             g = eg[k];
@@ -200,6 +208,8 @@ static void gains(nr_t *s, int k0, int k1)
                 n = n < N_FLOOR ? N_FLOOR : n;
                 s->noise[k] = n;
             }
+            if (!(n >= N_FLOOR))
+                n = N_FLOOR;
             /* the noise estimate of the previous frame drives the speech presence and this
              * frame's gain (8 ms behind); then it is updated */
             float rn = 1.0f / n, post = p * rn;

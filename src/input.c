@@ -144,9 +144,10 @@ static void key_session_tick(void)
             session_code |= code;
             held_ms = 0;
         }
-        if (held_ms < LONG_PRESS_MS)
+        uint32_t limit = session_code == KEY_TUNE_PUSH ? TUNE_LONG_PRESS_MS : LONG_PRESS_MS;
+        if (held_ms < limit)
             held_ms++;
-        if (!long_sent && held_ms >= LONG_PRESS_MS) {
+        if (!long_sent && held_ms >= limit) {
             push_event(session_code | KEY_LONG);
             long_sent = true;
         }
@@ -186,7 +187,18 @@ int input_key_event(void)
 
 uint16_t input_keys_down(void)
 {
-    return keys_down;
+    return stock_code(keys_down);
+}
+
+/* Drop queued key events and the current press session (no SHORT / LONG for keys that are
+ * still held: they report again only after a full release). */
+void input_flush(void)
+{
+    __disable_irq();
+    evq_tail = evq_head;
+    session_code = stock_code(keys_down);
+    long_sent = true;
+    __enable_irq();
 }
 
 uint32_t input_raw_misc(void)

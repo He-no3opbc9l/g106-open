@@ -76,7 +76,14 @@ CRC = STM32 hardware CRC unit: poly 0x04C11DB7, init 0xFFFFFFFF, 32-bit words, n
 
 ## Boot (0x0803458c)
 
-1. MODE held at power-on (key 0x401): "FACTORY RESET?" YES (F1/F2) / NO (F3/F4) -> writes defaults.
+1. MODE held at power-on (key 0x401): "FACTORY RESET?" YES (F1/F2) / NO (F3/F4) -> writes defaults:
+   work params (= the BAD CRC defaults: VFO A 14.270 USB, VFO B 7.050 LSB, flags 0x100, volume 24,
+   dsp_opt 2, FM 95.8 MHz, digits 3/2/4), param2 (MG 20, flags 0), band slots from 0x08038a94, call
+   sign record cleared, settings read back and only +0x00..+0x0D reset (CWT 800, QSK time 100, ratio 2,
+   CWF 0, unk08 1, DIS 0, KS 20, KM 0, IMB 1; the TX IQ calibration from +0x10 stays). Memories and
+   FM channels are not touched. Then waits up to 10 s for the keys to be released.
+   Own firmware: same (settings_factory_reset), plus the own block back to defaults except FREQ CAL
+   and the UI language; also from SETTINGS > SYSTEM > FACTORY RESET (applied live, no power cycle).
 2. Read work params + memories; CRC mismatch -> "BAD CRC" screen, defaults, "INIT OK!".
 3. TEA5767 init, VersaClock init, volume, backlight (PC11 = flags bit8), PB0 = flags bit7.
 4. Boot screen: backlight, rising beep 261.6/329.6/392 Hz x 100 ms (0x080389b0, if beep on), 48x48
@@ -107,8 +114,8 @@ memory mode; key combo 0x406 toggles lock; 0x202 (tune push) -> 0x08031a98; othe
 | MODE 0x401 | next enabled mode (table 0x08038a54: CWR, NFM disabled) | toggle preamp (VFO flags bit0 -> PC9) |
 | BAND- 0x402 / BAND+ 0x404 | band slot -/+ (ham slots only unless FULL BAND), or memory ch in memory mode | step digit +1 / -1 (wraps 0..7) |
 | BAND- + BAND+ 0x406 | lock | |
-| tune push 0x202 | open / close soft-key panel | |
-| vol push 0x204 | toggle flags bit7 -> PB0 | |
+| tune push 0x202 | open / close soft-key panel (own firmware: step digit cursor right instead, Hz / kHz digits only) | (own, 0.5 s: step digit cursor left) |
+| vol push 0x204 | toggle flags bit7 -> PB0 | (own, 1 s: open SETTINGS menu) |
 | F1..F4 0x101 0x102 0x104 0x201 | soft key of current page; first press with the panel closed only opens it | second function (only QSK) |
 
 Band change saves the current VFO into its slot and loads the target slot (validated, else default).
@@ -237,6 +244,13 @@ as in the stock snapshot). Replaced later (2026-11-15, see Deviation below) by t
 Deviation (user: the stock AM sounds hoarse, same on stock firmware): HackRF captures of the carrier on 7055 kHz
 showed that the TX chain saturates above a baseband carrier of ~0.002..0.005 FS: a 38 % tone gave 4 % depth at the stock
 carrier (0.0248 FS at HIGH), 39 % at 0.0025 FS (THD 2.5 %); a whistle gave 2nd harmonic -11 dB. (Part of that may be HackRF input overload; the stock CW levels 7 / 12.7 / 15.2 V for 0.009 / 0.018 / 0.045 FS say the PA is linear up to ~0.015 FS.) A 100 Hz envelope ripple of ~9 % is present on the carrier at every drive (supply hum). The open firmware no longer uses the stock AM filter chain: AM goes through the SSB speech processing (FILT AM band-pass, LOW CUT, mic EQ, compressor, peak limiter, in `tx16`), then the envelope (1 + 0.94 m) x carrier is built at 48 kHz (I = Q); the carrier is set by AM DRIVE (own block, the former AM MOD byte, 1..20 x 0.0005 FS at HIGH, default 6; power LOW / MID = x0.4 / x0.63). User: the AM with the stock chain and AM DRIVE 6 was already much better than stock.
+AM TX TYPE (own block v15 "GOPF", byte in word 10; SETTINGS > TX; `am_stock` in audio.c): OWN = the above; G106 = the stock chain
+above 1:1 again (carrier 0.0248 FS x 0.2 / 0.4 / 1.0, only a DC block in front); G90 = not the stock G90 but the own AM
+of g90_open (../xiegu-g90/g90_open/src/txdsp.c `mod_am`, tx_clean = 1): the stock 4-biquad low-pass (G90 0x08017344 = G106
+0x0803873c) x 0.18875 -> 3 kHz elliptic low-pass (g90_open txssb_lp row 3000 Hz, / 2.70) -> m = 40 z x 2.5 -> COMP > 0:
+g90_open comp_run (target 0.8, max +15 dB) -> look-ahead limiter |m| <= 1 (48 samples, release 100 ms) -> carrier x
+(1 + 0.94 m), I = Q; 100 % at a 1 kHz mic tone of ~0.026 FS. Its carrier (0.2 FS PEP ceiling + power loop) is G90-specific:
+here the carrier = AM DRIVE (x 0.4 / 0.63 / 1).
 Shift registers (filters) need slow bit-banging (~1 µs per phase).
 
 ## CAT (CI-V)
@@ -404,3 +418,21 @@ Stock V1.4b01 has no CW decoder (no Morse table in the image). Own implementatio
   +6.9 dB, noise in pauses -14 dB, clean speech passes with SDR 41 dB, residual noise kurtosis ratio
   1.00 (level 10: 1.10); CW 20 WPM in a 500 Hz filter: +8 dB at 0 dB SNR, no gain at -6 dB (the
   NR then mutes the marks as noise). Noise steps: -20 dB tracked in 0.36 s, +20 dB in 2.6 s.
+
+## RX equaliser, CW FIR, BIG SCOPE S-meter, boot I2S re-lock (own)
+
+- RX EQ (`audio_set_rx_eq`, SETTINGS > RX): 3-band RBJ biquad equaliser (300 Hz low shelf, 1.2 kHz
+  peaking, 2.5 kHz high shelf, -12..+12 dB) at 16 kHz after LOW CUT and before AGC / NR; bypassed in
+  L-D / U-D. Stored in own EEPROM block v13 "GOPD" (64 bytes, word 9 `rx_eq[3]`, CRC over 15 words).
+- CW filter: 191-tap Blackman FIR (`bpf`, >75 dB stopband) centred on `cw_tone`, width 250 / 500 Hz
+  (100 Hz + 2 cascaded RBJ biquads for 50 Hz).
+- Scope / S-meter: in RX (`!tx`), `spectrum_poll` subtracts the frame's complex mean before windowing
+  and interpolates bin 512 from bins 511/513 to suppress residual DC; CW / CWR S-meter passband
+  excludes bins 512..514 (`515..535` / `489..509`). BIG SCOPE (`disp_mode == 2`) draws the S-meter
+  at y 31 above a 26 px scope (drops to y 42 + 15 px scope when line 2 holds a popup, CW decoder or
+  MEMO tag).
+- Cold-start I2S re-lock: `radio_init()` calls `audio_i2s_restart()` right after the 3 s boot screen
+  while audio is still `AUDIO_OFF`, re-locking both I2S slaves on settled codec clocks.
+- SETTINGS menu: G90-style vertical menus: root category list (`RECEIVE` / `TRANSMIT` / `CW` / `DISPLAY` / `SYSTEM` / `CALIBRATION`; RU: `ПРИЁМ` / `ПЕРЕДАЧА` / `CW` / `ЭКРАН` / `СИСТЕМА` / `КАЛИБРОВКА`) -> item list -> submenus (`FILTERS`, `EQUALIZER`, `MIC EQ` show a `CAT>SUB` title bar); title bar y 0..9, 5 list rows y 10..54 + `font8` footer y 56. Bilingual EN/RU UI (`ui_lang`, `SYSTEM > LANGUAGE`), own EEPROM block v14 `"GOPE"` (word 9 `lang` byte), UTF-8 Cyrillic decoding in `display.c` using `font8_cyr_bits` / `font16_cyr_bits` (`src/font_cyr.c`). 2-option settings toggle in place; 3+ option settings open a choice list (original marked); numeric settings open a full-screen `font16` + bar editor (`%e` / `%r` / negative `min` fill from zero). `TUNE_PUSH` short = enter / OK, `TUNE_PUSH` 0.5 s = back / cancel.
+
+

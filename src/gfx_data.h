@@ -29,6 +29,8 @@ extern const gfx_font_t font_freq;  /* big frequency digits, 18 px */
 extern const gfx_font_t font6;      /* tiny, S-meter scale */
 extern const gfx_font_t font16;
 extern const gfx_font_t font_fm;    /* huge digits 24x32 (WFM frequency) */
+extern const uint8_t font8_cyr_bits[66][8];
+extern const uint8_t font16_cyr_bits[66][16];
 
 extern const gfx_bitmap_t icon_vfo;     /* top bar, x = 2 */
 extern const gfx_bitmap_t icon_x14;     /* speaker */

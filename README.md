@@ -27,6 +27,10 @@ Working on the radio:
 - Main screen with the stock UI (original fonts and icons are taken from the official firmware at
   build time, see below; the boot logo and power-off screen are our own), tuning, bands, V/M, A/B, memories (MW / MC), message boxes.
 - Stock power key behaviour (short press: backlight, hold 2 s: power-off screen and save).
+- Factory reset as stock: hold MODE while switching on, "FACTORY RESET?" YES (F1 / F2) / NO
+  (F3 / F4); also SETTINGS > SYSTEM > FACTORY RESET (F4 = YES). Work parameters, bands, call sign,
+  CW / scope settings and all own settings go back to defaults; memories, FM channels, TX IQ
+  calibration, FREQ CAL and the UI language stay.
 - Setting editor: CWF CWT CWR QSK KS KM IMB DIS MG TXP; call sign editor (CSN) as stock, the call
   sign is shown on the boot screen (default "G106 OPEN").
 - RX: SSB, CW, AM, NFM. 48 kHz I/Q → DC block → adaptive I/Q balance → 16 kHz SSB phasing demodulator
@@ -66,19 +70,23 @@ Deliberate differences from stock:
 
 | | |
 |---|---|
+| VOLUME push long | hold 1 s opens the SETTINGS menu (short press = PB0 toggle as stock) |
+| TUNE push | step digit cursor (stock: opens the soft-key panel, which the F1..F4 keys open anyway): push = one place to the right (smaller step), hold 0.5 s = one place to the left, both wrap; only the Hz and kHz digits (1 Hz .. 100 kHz), never MHz (BAND-/BAND+ long still reaches them) |
 | FILT | RX/TX audio filter, own width per mode group: SSB, DATA (L-D/U-D), AM 2.0–6.0 kHz, NFM 2.0–3.0 kHz; low cut 20 Hz (NFM 300 Hz); in CW it opens CWF (soft-key page 6) |
 | LOW CUT | common low cut (high-pass, 4th order) 10–400 Hz for all modes, RX and TX (default 20 Hz; NFM keeps its fixed 300 Hz cut below it) (SETTINGS > RX) |
-| SCOPE ZOOM | spectrum zoom 1.0–3.0× (page 6, ZOOM soft key; also SETTINGS menu) |
+| RX EQ | 3-band receive equaliser (300 Hz, 1.2 kHz, 2.5 kHz, −12..+12 dB) in SETTINGS > RX; bypassed in data modes (L-D/U-D) |
+| CW filter | 191-tap FIR around the CW tone (>75 dB stopband rejection for 250 / 500 Hz, plus 2 biquads for 50 Hz) |
+| SCOPE ZOOM | spectrum zoom 1.0–3.0× (page 6, ZOOM soft key; also SETTINGS menu); BIG SCOPE also shows the S-meter |
 | AGC | OFF / SOFT / MED / HARD (HARD = stock, OFF = fixed gain) (SETTINGS menu) |
 | MIC GAIN | 0..60 = 0..+30 dB in 0.5 dB steps (stock: 0..30) |
 | Mic EQ, COMP | 3-band mic equaliser and compressor (SETTINGS menu) for SSB, AM and NFM; data modes bypass them |
-| SETTINGS | menu (SETT soft key, page 6) with categories RX, TX, CW, DISPLAY, SYSTEM, CAL: all own and advanced settings; PTT works inside it for live mic/TX adjustments |
+| SETTINGS | G90-style vertical menu (SETT / МЕНЮ soft key, page 6, or VOLUME push 1 s): category list RECEIVE / TRANSMIT / CW / DISPLAY / SYSTEM / CALIBRATION -> item list -> submenus, English / Russian UI language (SYSTEM > LANGUAGE); 5 rows with a `font8` footer, 2-option items toggle in place, numeric items open a bar editor, multi-option items open a list; TUNE push = open/OK, hold 0.5 s (or F1) = back; PTT works inside it for live mic/TX adjustments |
 | VER | own screen: firmware version, build date, uptime, DSP load, EEPROM / I2C state |
 | CONTRAST | LCD contrast (SETTINGS menu) |
 | TX IQ CAL | SETTINGS > CAL (stock: hidden SYSTEM CAL menu, CAT `1D 01`, which also opens it here): carrier null TXI / TXQ as stock, plus TX I/Q amplitude / phase per band (stock keeps this table but never applies it); F2 transmits without modulation (carrier rows) or a 1 kHz tone (AMP / PHASE rows), BAND-/BAND+ = step, F3 = clear, BACK asks "SAVE CHANGES?" (NO restores the old values) |
 | FREQ CAL | reference crystal correction ±50 ppm in 0.01 ppm steps (SETTINGS > CAL; stock has none) |
 | TX switching | 10 ms relay delay + 10 ms ramps, no band limits |
-| AM TX | own: the same voice processing as SSB (FILT AM, LOW CUT, mic EQ, COMP, limiter), modulation ≤ ~94 %, own carrier level (SETTINGS > TX > AM DRIVE 1..20, default 6): the stock AM (carrier ≈ 50 on this scale) saturates the PA and sounds hoarse; power LOW / MID / HIGH = −8 / −4 / 0 dB |
+| AM TX | own: the same voice processing as SSB (FILT AM, LOW CUT, mic EQ, COMP, limiter), modulation ≤ ~94 %, own carrier level (SETTINGS > TX > AM DRIVE 1..20, default 6): the stock AM (carrier ≈ 50 on this scale) saturates the PA and sounds hoarse; power LOW / MID / HIGH = −8 / −4 / 0 dB. SETTINGS > TX > AM TX TYPE picks the chain: OWN (above, default), G90 (the own AM of the g90-open firmware: 3 kHz elliptic audio low-pass, +8 dB make-up, its compressor when COMP > 0 (up to +15 dB), 1 ms look-ahead limiter, modulation ≤ 94 %, carrier = AM DRIVE) or G106 (stock G106 AM chain 1:1 incl. the stock carrier and power factors); G90 and G106 ignore FILT AM, LOW CUT and mic EQ, no depth setting |
 | NFM TX | speech compressor always on (≥ +20 dB) + limiter (±2.5 kHz) |
 | NFM | enabled in the MODE cycle (stock lists it but disables it): ±2.5 kHz deviation, 6 dB/oct pre-/de-emphasis |
 | Squelch | NFM and SSB (LSB/USB; not the data modes), own level per mode OFF / 1..30 by the S-meter level (2 dB per step), threshold shown as an arrow over the S-meter; SQL soft key (page 6) = level of the current mode, SQL long = squelch on/off; also SETTINGS > RX (SQUELCH, NFM SQUELCH, SSB SQUELCH). Hang time NFM 150 ms, SSB 500 ms |

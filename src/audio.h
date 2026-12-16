@@ -64,6 +64,8 @@ void audio_set_tx_iq(int amp, int phase);
 /* Own: mic equaliser (TX, microphone only), each band -12..+12 dB:
  * low shelf 300 Hz, peak 1.2 kHz, high shelf 2.5 kHz. */
 void audio_set_mic_eq(int low_db, int mid_db, int high_db);
+/* Own: RX equaliser (SSB / CW / AM / NFM; bypassed in L-D / U-D), same 3 bands -12..+12 dB. */
+void audio_set_rx_eq(int low_db, int mid_db, int high_db);
 /* Own: speech compressor 0 = off .. 10 (max boost 2 dB per step), microphone only. */
 void audio_set_comp(int level);
 /* TX audio source: false = microphone (left ADC), true = line/data input (right ADC). */
@@ -101,6 +103,10 @@ void audio_set_rx_filter(float lo_hz, float hi_hz);
 void audio_set_low_cut(float hz);
 /* Own: AM TX carrier level 1..20 (baseband carrier = level x 0.0005 FS at HIGH power). */
 void audio_set_am_drive(int level);
+/* AM TX chain: own (speech processing + limiter), stock G90 (carrier = AM DRIVE) or stock G106
+ * (stock carrier and power factors). */
+enum { AM_TX_OWN, AM_TX_G90, AM_TX_G106, AM_TX_COUNT };
+void audio_set_am_type(int type);
 /* Own: NFM squelch gate (the decision is made in radio.c from the S-meter level). */
 void audio_set_sql_gate(bool open);
 /* CW band-pass: centre (tone) and bandwidth in Hz (also sets the decoder's own band-pass). */

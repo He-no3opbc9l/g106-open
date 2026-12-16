@@ -151,7 +151,10 @@ void keyer_tick_1ms(void)
         return;
 
     int p = (~GPIOA->IDR >> PIN_DOT & 1) | ((~GPIOA->IDR >> PIN_DASH & 1) << 1);
-    if (!ready) {                       /* wait for the T/R switching, the element starts later */
+    /* QSK on: wait for the T/R switching, the element starts later. QSK off: the key never requests
+     * TX, so the paddles are read in RX too, as stock (0x080221fc has no gate): sidetone only,
+     * practice mode (issue #13); with PTT held the same elements key the carrier. */
+    if (!ready && qsk_on) {
         if (p)
             request = true;
         p = 0;

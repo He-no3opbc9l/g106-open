@@ -40,8 +40,8 @@ Working on the radio:
 - CW TX as stock: iambic / straight keyer on the key jack (PA6 dot, PA7 dash; KS speed, KM MAN /
   AUTO-L / AUTO-R, IMB mode A / B, CWR dash ratio), sidetone at the CWT pitch, 10 ms keying
   ramps, QSK hang time (short press of the QSK soft key switches key-controlled TX on / off, as
-  stock: after power-up the key works right away, switching QSK off with the soft key makes it work only
-  while PTT is held). Not tested with a real key yet.
+  stock: after power-up the key works right away, switching QSK off with the soft key makes it transmit only
+  while PTT is held; without PTT the key gives the sidetone only, for practice). Not tested with a real key yet.
   PTT / CAT PTT in CW / CWR only switch to TX (as stock); the carrier comes from the key.
 - Split (SPL, page 4): RX on the current VFO, TX on the other one (frequency only), SPL icon, the
   TX VFO is shown on the main line while transmitting; CAT 0F. No TX in split + memory mode, as stock.

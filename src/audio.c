@@ -187,7 +187,7 @@ static float blackman(int n, int len)
 }
 
 /* NFM state (see nfm_demod) */
-#define NFM_DEV     2500.0f
+static volatile float nfm_dev = 2500.0f;        /* peak deviation at 1 kHz, Hz (NFM DEV: 2.5 / 5 kHz) */
 #define NFM_RX_OUT  0.03f                       /* ~ AGC output level of SSB peaks */
 #define SIN_N       256
 static float sin_tab[SIN_N + 1];                /* one period + guard */
@@ -195,7 +195,10 @@ static float emph_p, emph_norm;                 /* exp(-2 pi 300 / fs), |H| at 1
 static float fm_pi, fm_pq, fm_de;
 static volatile bool sql_open = true;           /* squelch gate (NFM, SSB), set by radio.c (S-meter) */
 static float sql_gain = 1.0f;                   /* gate with a 5 ms ramp (16 kHz samples) */
-static float fm_phase, fm_pre_x;
+static float fm_phase, fm_pre_x, fm_pre_y;
+/* NFM TX pre-emphasis (x6200_bb_fw sdr_nbfm.c style): zero 300 Hz, pole 4 kHz, bilinear at 16 kHz,
+ * 0 dB at 1 kHz; y = b0 x + b1 x1 - a1 y1. */
+static float pre_b0, pre_b1, pre_a1;
 
 /* Windowed-sinc low-pass, cut-off fc (fraction of fs), unity DC gain. */
 static void design_lpf(float *h, int n, float fc)
@@ -223,6 +226,16 @@ static void dsp_init(void)
         float w = 2 * PI_F * 1000.0f / FS2, re = 1 - emph_p * cosf(w), im = emph_p * sinf(w);
         emph_norm = sqrtf(re * re + im * im) / (1 - emph_p);
     }
+    {
+        float K = 2 * FS2, kz = K / (2 * PI_F * 300.0f), kp = K / (2 * PI_F * 4000.0f);
+        float b0 = (1 + kz) / (1 + kp), b1 = (1 - kz) / (1 + kp), a1 = (1 - kp) / (1 + kp);
+        float w = 2 * PI_F * 1000.0f / FS2, c = cosf(w), sn = sinf(w);
+        float nr = b0 + b1 * c, ni = -b1 * sn, dr = 1 + a1 * c, di = -a1 * sn;
+        float g = sqrtf((nr * nr + ni * ni) / (dr * dr + di * di));
+        pre_b0 = b0 / g;
+        pre_b1 = b1 / g;
+        pre_a1 = a1;
+    }
     audio_set_low_cut(20);
     design_lpf(h_dec, NDEC, 8000.0f / AUDIO_FS);
     /* y48[3n+p] = 3 * sum_k h[p + 3k] * y16[n - k]; window is oldest..newest. */
@@ -237,8 +250,11 @@ static void dsp_init(void)
     }
 }
 
+static void nfm_lp_set(float hi_hz);
+
 /* Band-pass lo..hi Hz at 16 kHz, unity gain at the centre. Computed outside the ISR into the
- * inactive buffer, then swapped. */
+ * inactive buffer, then swapped. Also sets the NFM TX low-pass to hi. */
+
 void audio_set_rx_filter(float lo_hz, float hi_hz)
 {
     float *h = bpf == bpf_a ? bpf_b : bpf_a;
@@ -259,6 +275,8 @@ void audio_set_rx_filter(float lo_hz, float hi_hz)
         for (int i = 0; i < BPF_N; i++)
             h[i] /= g;
     bpf = h;
+
+    nfm_lp_set(hi_hz);
 }
 
 /* CW band-pass: 191-tap FIR (bpf) does the main skirt (>75 dB stopband); for 50 Hz (< 150 Hz)
@@ -348,6 +366,26 @@ static inline void cwd_push(float x)
  * data, ahead of EQ and compressor); AM TX uses it too (envelope built after it). */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } hp_t;
 static hp_t hp_rx[2], hp_tx[2];
+static hp_t nfm_lp[2];                  /* NFM TX: 4th-order Butterworth low-pass at FILT after the clipper */
+
+/* NFM TX low-pass at the FILT edge (removes the clipper harmonics, as x6200 lpf2). */
+static void nfm_lp_set(float hi_hz)
+{
+    static const float qs[2] = {0.54119610f, 1.30656296f};
+    float w0 = 2 * PI_F * (hi_hz < 500 ? 500 : hi_hz) / FS2, cw = cosf(w0), sw = sinf(w0);
+    hp_t n[2];
+    for (int k = 0; k < 2; k++) {
+        float alpha = sw / (2 * qs[k]), a0 = 1 + alpha;
+        n[k] = (hp_t){(1 - cw) / 2 / a0, (1 - cw) / a0, (1 - cw) / 2 / a0, -2 * cw / a0,
+                      (1 - alpha) / a0, 0, 0, 0, 0};
+    }
+    __disable_irq();                    /* coefficients only, the filter state keeps running */
+    for (int k = 0; k < 2; k++) {
+        nfm_lp[k].b0 = n[k].b0; nfm_lp[k].b1 = n[k].b1; nfm_lp[k].b2 = n[k].b2;
+        nfm_lp[k].a1 = n[k].a1; nfm_lp[k].a2 = n[k].a2;
+    }
+    __enable_irq();
+}
 
 void audio_set_low_cut(float hz)
 {
@@ -688,9 +726,9 @@ static float am_demod(float i, float q)
 }
 
 /* ===================== NFM (own; stock has the mode name but no NFM) =====================
- * Channel: 16 kHz complex baseband (decimation filter cut-off 8 kHz), i.e. +/-2.5 kHz deviation
- * + 3 kHz audio (Carson 11 kHz) fits. 6 dB/octave pre-/de-emphasis with the corner at 300 Hz,
- * both normalised to unity gain at 1 kHz; full deviation at 1 kHz = 1.0 before NFM_RX_OUT. */
+ * Channel: 16 kHz complex baseband (decimation filter cut-off 8 kHz): +/-2.5 kHz deviation + 3 kHz
+ * audio (Carson 11 kHz) fits, +/-5 kHz (Carson 16 kHz) just about. 6 dB/octave de-emphasis with the
+ * corner at 300 Hz, unity gain at 1 kHz; full deviation (NFM DEV) at 1 kHz = 1.0 before NFM_RX_OUT. */
 
 /* atan2 with ~0.004 rad error (x (pi/4 + 0.273 (1 - |x|)) on |x| <= 1, octants folded). */
 static inline float fast_atan2(float y, float x)
@@ -764,7 +802,7 @@ static float nfm_demod(float i, float q)
     fm_pi = i;
     fm_pq = q;
     float d = fast_atan2(im, re);               /* rad / sample */
-    float x = d * (FS2 / (2 * PI_F * NFM_DEV));    /* 1.0 = full deviation */
+    float x = d * (FS2 / (2 * PI_F * nfm_dev));    /* 1.0 = full deviation */
     fm_de += (x - fm_de) * (1.0f - emph_p);         /* de-emphasis (one pole at 300 Hz) */
     float a = rx_eq_apply(hp_run(hp_rx, bpf_run(fm_de * emph_norm)));
     if (nr_run)
@@ -1090,11 +1128,25 @@ static unsigned typos;
 static float alc_env, alc_gain = 1.0f;
 static volatile float tx_peak;                  /* peak before the limiter (diag) */
 
-/* Own: NFM always runs the speech compressor (at least +20 dB, target 0.8 of full scale): the
- * deviation is the received audio level, and speech held only by the peak limiter averages
- * 12-15 dB below the peak (~+/-400 Hz). The limiter keeps the peaks at +/-2.5 kHz. */
+/* Own: NFM always runs the speech compressor (at least +20 dB, target 1.0 of full scale): the
+ * deviation is the received audio level. After it (as x6200_bb_fw sdr_tx.c / sdr_nbfm.c): a soft
+ * clipper (|x| <= 1, knee at 0.894 = their 1.26 / 1.41), the low-pass at FILT, then the
+ * pre-emphasis with no limiter behind it (the old slow peak limiter after the pre-emphasis pulled
+ * the whole speech down by up to ~9 dB on every sibilant). Highs may exceed the nominal deviation,
+ * as in x6200. FM itself is generated at 48 kHz (tx48). */
 #define NFM_MIN_GAIN  10.0f                     /* +20 dB */
-#define NFM_TARGET    0.8f
+#define NFM_TARGET    1.0f                      /* drives the clipper ~1-2 dB (sim: +3 dB RMS deviation vs 0.8 + limiter) */
+#define NFM_CLIP_T    0.894f
+#define NFM_CLIP_M    1.0f
+
+static inline float soft_clip(float v)
+{
+    float a = fabsf(v);
+    if (a <= NFM_CLIP_T)
+        return v;
+    const float d = NFM_CLIP_M - NFM_CLIP_T;
+    return copysignf(NFM_CLIP_M - d * d / (a + NFM_CLIP_M - 2 * NFM_CLIP_T), v);
+}
 
 float audio_tx_peak(void)
 {
@@ -1242,6 +1294,11 @@ static struct {                                 /* g90_open lim_t (real signal o
     unsigned pos, age;
 } am_lim;
 
+void audio_set_nfm_dev(int hz)
+{
+    nfm_dev = hz >= 1000 && hz <= 5000 ? (float)hz : 2500.0f;
+}
+
 void audio_set_am_type(int type)
 {
     am_type = type >= 0 && type < AM_TX_COUNT ? type : AM_TX_OWN;
@@ -1357,10 +1414,17 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
             y = compress(y, mg, 0.5f);
         }
     }
-    if (m == AUDIO_TX_NFM) {                    /* pre-emphasis (zero at 300 Hz), 1 at 1 kHz */
-        float e = (y - emph_p * fm_pre_x) / ((1 - emph_p) * emph_norm);
+    if (m == AUDIO_TX_NFM) {                    /* clipper, low-pass, pre-emphasis; FM at 48 kHz */
+        y = hp_run(nfm_lp, soft_clip(y));
+        float e = pre_b0 * y + pre_b1 * fm_pre_x - pre_a1 * fm_pre_y;
         fm_pre_x = y;
-        y = e;
+        fm_pre_y = e;
+        float ae = fabsf(e);
+        if (ae > tx_peak)
+            tx_peak = ae;
+        *oi = e;                                /* 1.0 = NFM DEV */
+        *oq = 0;
+        return;
     }
     float ay = fabsf(y);
     if (ay > tx_peak)
@@ -1371,14 +1435,6 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
 
     if (m == AUDIO_TX_AM) {                     /* modulating signal |m| <= 1, envelope built at 48 kHz */
         *oi = *oq = y;
-        return;
-    }
-    if (m == AUDIO_TX_NFM) {                    /* |y| <= 1 -> +/-2.5 kHz; full carrier */
-        fm_phase += y * (NFM_DEV / FS2);
-        fm_phase -= floorf(fm_phase);
-        if (fm_phase >= 1.0f)
-            fm_phase = 0;
-        fast_sincos(fm_phase, oq, oi);
         return;
     }
     thbuf[thpos] = thbuf[thpos + HILB_N] = y;
@@ -1437,6 +1493,13 @@ static void tx48(audio_mode_t m, float l, float r, float *oi, float *oq)
         tx_out(v * a, v * a, oi, oq);
         return;
     }
+    if (m == AUDIO_TX_NFM) {                    /* i = modulating audio, 1.0 = NFM DEV; full carrier */
+        fm_phase += i * (nfm_dev / AUDIO_FS);
+        fm_phase -= floorf(fm_phase);
+        if (fm_phase >= 1.0f)
+            fm_phase = 0;
+        fast_sincos(fm_phase, &q, &i);
+    }
     spec_push(i * 0.0636396f, q * 0.0636396f);      /* TX spectrum (stock shows it too) */
 
     tx_ramp += tx_ramp_up ? 1.0f / 480 : -1.0f / 480;
@@ -1491,7 +1554,9 @@ static void dsp_state_reset(void)
         rx_eq[k].x1 = rx_eq[k].x2 = rx_eq[k].y1 = rx_eq[k].y2 = 0;
     }
     y12 = am_dc = 0;
-    fm_pi = fm_pq = fm_de = fm_phase = fm_pre_x = 0;
+    fm_pi = fm_pq = fm_de = fm_phase = fm_pre_x = fm_pre_y = 0;
+    for (int k = 0; k < 2; k++)
+        nfm_lp[k].x1 = nfm_lp[k].x2 = nfm_lp[k].y1 = nfm_lp[k].y2 = 0;
     sql_gain = sql_open ? 1.0f : 0.0f;
     sbp_usb = sbp_lsb = 0;
     dc_i = dc_q = prev_i = prev_q = 0;
@@ -1512,7 +1577,8 @@ static void dsp_check(void)
 {
     const float v[] = {agc_db, agc_peak, agc_env, iqb_gain, iqb_phase, dc_i, dc_q, y12,
                        am_dc, tx_dc, alc_env, comp_env, cw_bq[1].y1, eq[2].y1, fm_de, sql_gain,
-                       fm_phase, cwd_acc, hp_rx[1].y1, hp_tx[1].y1, rx_eq[2].y1, am_lp5[4].y1, am_cg, am_lim.g};
+                       fm_phase, cwd_acc, hp_rx[1].y1, hp_tx[1].y1, rx_eq[2].y1, am_lp5[4].y1, am_cg, am_lim.g,
+                       fm_pre_y, nfm_lp[1].y1};
     for (unsigned k = 0; k < sizeof v / sizeof v[0]; k++)
         if (!isfinite(v[k])) {
             if (!dsp_fault)

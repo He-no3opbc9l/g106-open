@@ -380,6 +380,22 @@ Stock V1.4b01 has no CW decoder (no Morse table in the image). Own implementatio
 - UI: text on the VFO B line (y 31) in CW / CWR, right-aligned, speed at the right edge (inverted
   while key down); memory mode: text up to x 83 (MEMO tag), no speed; BIG SCOPE lowered to 23 px.
 
+## NFM TX (own; stock has no NFM)
+
+Ported from the ideas of x6200_bb_fw v1.1.1 (`App/SDR/sdr_tx.c`, `sdr_nbfm.c`, GPL-3), `tx16` / `tx48`
+in audio.c: band-pass 300 Hz..FILT NFM, mic EQ, compressor (forced >= +20 dB, target 1.0), soft
+clipper (knee 0.894, ceiling 1.0 = x6200 1.26 / 1.41), 4th-order Butterworth low-pass at FILT NFM
+(removes the clipper harmonics, x6200 lpf2), pre-emphasis zero 300 Hz / pole 4 kHz (bilinear at
+16 kHz, 0 dB at 1 kHz; x6200 uses the same corners at 48 kHz) and no limiter behind it: sibilants
+may exceed the nominal deviation, as in x6200. The modulating audio is interpolated x3 and the FM
+phase is accumulated at 48 kHz (was 16 kHz: the sidebands of the peaks folded at 8 kHz).
+The earlier chain ended in a slow peak limiter (125 ms release) after the pre-emphasis: every
+sibilant (+9 dB at 3 kHz) pulled the whole speech down. Simulation on two speech recordings:
+RMS deviation +3 dB (532 -> 751 Hz, 717 -> 1013 Hz at 2.5 kHz), p99.9 peaks ~5 kHz.
+NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default) / 5 kHz
+(x6200 bands 10k / 15k; its 1 kHz / no-emphasis band is not ported). RX full scale follows it
+(discriminator / NFM DEV), so 5 kHz signals are not twice as loud with the 5 kHz setting.
+
 ## Squelch (own; stock has none)
 
 - S-meter squelch for NFM and SSB (LSB / USB only; L-D / U-D stay open for data software). Decided

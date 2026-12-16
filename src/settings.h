@@ -133,6 +133,9 @@ enum { LANG_EN, LANG_RU, LANG_COUNT };
 extern uint8_t ui_lang;
 /* Own: AM TX chain AM_TX_OWN / AM_TX_G90 / AM_TX_G106 (audio.h), own block v15. */
 extern uint8_t am_tx_type;
+/* Own: NFM deviation 2.5 / 5 kHz (own block v16). */
+enum { NFM_DEV_2K5, NFM_DEV_5K, NFM_DEV_COUNT };
+extern uint8_t nfm_dev;
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

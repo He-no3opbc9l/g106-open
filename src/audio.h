@@ -21,14 +21,14 @@ typedef enum {
     AUDIO_CW,       /* USB + band-pass around the CW tone (LO offset by -tone) */
     AUDIO_CWR,      /* LSB + band-pass (LO offset by +tone) */
     AUDIO_AM,       /* envelope |I + jQ|, DC removed, 3 kHz LPF (LO offset +100 Hz) */
-    AUDIO_NFM,      /* FM discriminator, 2.5 kHz deviation, de-emphasis, squelch gate (LO offset +100 Hz) */
+    AUDIO_NFM,      /* FM discriminator, NFM DEV (2.5 / 5 kHz) = full scale, de-emphasis, squelch gate (LO offset +100 Hz) */
     AUDIO_TX_CARRIER,   /* TX test: constant I/Q = carrier at the LO (stock CW TX level) */
     AUDIO_TX_USB,       /* TX test: 1 kHz single tone, upper sideband */
     AUDIO_TX_LSB,       /* TX test: 1 kHz single tone, lower sideband */
     AUDIO_TX_SSB_U,     /* TX voice/data: upper sideband */
     AUDIO_TX_SSB_L,     /* TX voice/data: lower sideband */
     AUDIO_TX_AM,        /* TX AM: carrier + modulation */
-    AUDIO_TX_NFM,       /* TX NFM: pre-emphasis, 2.5 kHz peak deviation, constant carrier */
+    AUDIO_TX_NFM,       /* TX NFM: compressor, soft clipper, pre-emphasis, NFM DEV at 1 kHz, FM at 48 kHz */
     AUDIO_TX_NULL,      /* TX IQ CAL: no modulation, only the DC offsets (carrier leakage) */
 } audio_mode_t;
 
@@ -107,6 +107,8 @@ void audio_set_am_drive(int level);
  * (stock carrier and power factors). */
 enum { AM_TX_OWN, AM_TX_G90, AM_TX_G106, AM_TX_COUNT };
 void audio_set_am_type(int type);
+/* Own: NFM peak deviation (RX full scale and TX), Hz: 2500 or 5000 (own block v16). */
+void audio_set_nfm_dev(int hz);
 /* Own: NFM squelch gate (the decision is made in radio.c from the S-meter level). */
 void audio_set_sql_gate(bool open);
 /* CW band-pass: centre (tone) and bandwidth in Hz (also sets the decoder's own band-pass). */

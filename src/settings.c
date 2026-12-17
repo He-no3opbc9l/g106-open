@@ -342,6 +342,8 @@ int settings_load(void)
         wp.page = 0;
     if (wp.volume < 0 || wp.volume > 46)
         wp.volume = 24;
+    if (wp.band >= NUM_BAND_SLOTS)
+        wp.band = band_slot_of(wp.vfo[wp.cur_vfo].freq);
 
     if (ee_read(EE_FM, fm_channels, sizeof fm_channels) < 0)
         memset(fm_channels, 0, sizeof fm_channels);         /* as stock WFM entry */
@@ -379,6 +381,12 @@ int settings_load(void)
     CLAMP(stock_settings.key_speed, 5, 50);
     CLAMP(stock_settings.key_mode, 0, 2);
     CLAMP(stock_settings.iambic, 0, 1);
+    /* TX calibration: a valid CRC with foreign values (other firmware / fork) must not reach the DSP. */
+    CLAMP(stock_settings.tx_dc_i, -CAL_DC_MAX, CAL_DC_MAX);
+    CLAMP(stock_settings.tx_dc_q, -CAL_DC_MAX, CAL_DC_MAX);
+    for (int b = 0; b < 10; b++)
+        for (int k = 0; k < 2; k++)
+            CLAMP(stock_settings.tx_iq[b][k], -CAL_IQ_MAX, CAL_IQ_MAX);
 
     if (ee_read(0x1000, &param2, sizeof param2) < 0 || crc_words(&param2, 1) != param2.crc) {
         memset(&param2, 0, sizeof param2);

@@ -83,6 +83,10 @@ typedef struct {
 
 extern param2_t param2;
 
+/* TX calibration limits (TX IQ CAL editor and the EEPROM load clamp). */
+#define CAL_DC_MAX 1000000
+#define CAL_IQ_MAX 2000                 /* +-10 % / +-10 degrees */
+
 extern stock_settings_t stock_settings;
 extern vfo_t memories[NUM_MEMORIES];       /* EEPROM 0x0000, valid if (flags & 0xFF00) == 0xAA00 */
 

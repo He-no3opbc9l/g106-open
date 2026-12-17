@@ -1501,8 +1501,6 @@ static void draw_version(void)
  *  - NO restores the old values (stock keeps the edited DC offsets live until power-off).
  *  - Keys work in TX (stock polls them in its own loop). Leaving the screen ends TX. ---- */
 enum { CAL_DC_I, CAL_DC_Q, CAL_AMP, CAL_PHASE, CAL_ROWS };
-#define CAL_DC_MAX 1000000
-#define CAL_IQ_MAX 2000                 /* +-10 % / +-10 degrees */
 static int cal_row, cal_mag = 2, cal_band;
 static bool cal_tx, cal_edit, cal_confirm;           /* cal_edit: the tune encoder changes the value, not the row */
 static int32_t cal_orig_dc[2];

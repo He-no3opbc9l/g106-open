@@ -24,7 +24,7 @@ LDFLAGS  := $(ARCH) -T ld/g106_app.ld -nostartfiles --specs=nano.specs --specs=n
             -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
 LDLIBS   := -lm
 
-.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr bench-nr FORCE
+.PHONY: all clean flash-swd flash-iap restore-stock-swd stock test-cwdec test-nr bench-nr test-cessb FORCE
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).xgf
 
@@ -100,6 +100,11 @@ test-cwdec: | $(BUILD)
 test-nr: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/nr_test.c src/nr.c -lm -o $(BUILD)/nr_test
 	$(BUILD)/nr_test $(SEED)
+
+# Host test of the controlled envelope SSB stage (envelope peak, power gain, spectrum, delay).
+test-cessb: | $(BUILD)
+	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cessb_test.c src/cessb.c -lm -o $(BUILD)/cessb_test
+	$(BUILD)/cessb_test
 
 # Cortex-M4 cycle estimate of the noise reduction: M4 build of src/nr.c traced under qemu-arm.
 bench-nr: | $(BUILD)

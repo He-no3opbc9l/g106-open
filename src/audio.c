@@ -7,6 +7,7 @@
 #include "fastmath.h"
 #include "cwdec.h"
 #include "nr.h"
+#include "cessb.h"
 
 #define I2S2_BASE     0x40003800
 #define I2S2EXT_BASE  0x40003400
@@ -237,6 +238,8 @@ static void dsp_init(void)
         pre_a1 = a1;
     }
     audio_set_low_cut(50);
+    cessb_set_band(20, 2800);
+    cessb_reset();
     design_lpf(h_dec, NDEC, 8000.0f / AUDIO_FS);
     /* y48[3n+p] = 3 * sum_k h[p + 3k] * y16[n - k]; window is oldest..newest. */
     for (int p = 0; p < DEC; p++)
@@ -277,6 +280,7 @@ void audio_set_rx_filter(float lo_hz, float hi_hz)
     bpf = h;
 
     nfm_lp_set(hi_hz);
+    cessb_set_band(lo_hz, hi_hz + 100);         /* its two filters are -12 dB at the edge: keep FILT's width */
 }
 
 /* CW band-pass: 191-tap FIR (bpf) does the main skirt (>75 dB stopband); for 50 Hz (< 150 Hz)
@@ -1113,7 +1117,7 @@ static inline void out_sample(volatile uint16_t *p, float x)
 /* ===================== TX voice chain =====================
  * 48 kHz: mic (left ADC) or data input (right ADC) -> DC block -> decimate by 3
  * 16 kHz: band-pass 20 Hz .. FILT (same taps as RX) -> peak limiter (ALC) ->
- *         SSB: I = delayed x, Q = +/- Hilbert(x);  AM: I = Q = carrier + modulation
+ *         SSB: I = delayed x, Q = +/- Hilbert(x) [-> CESSB, cessb.c];  AM: I = Q = carrier + modulation
  * 48 kHz: interpolate I and Q by 3 -> power factor + DC offsets.
  * Full scale: SSB peak envelope = the CW carrier vector (I = Q = 0.045 x power). */
 static float tx_dc, tx_prev;
@@ -1210,6 +1214,16 @@ static float compress(float y, float max_gain, float target)
         comp_g += (g - comp_g) * (g < comp_g ? 0.05f : 0.0008f);
     }
     return y * comp_g;
+}
+
+/* Own CESSB (cessb.c): SSB voice only, after the Hilbert; the peak limiter above bounds the audio,
+ * not the envelope, which overshoots by up to ~60 %. */
+static volatile bool cessb_on;
+static bool cessb_live;                         /* ISR: the stage ran on the previous sample */
+
+void audio_set_cessb(bool on)
+{
+    cessb_on = on;
 }
 
 static void eq_set(eq_t dst[3], volatile bool *flat, int low_db, int mid_db, int high_db)
@@ -1452,6 +1466,13 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
     }
     float h = s0 + s1;
     *oi = w[HILB_D];
+    bool ce = cessb_on && !tx_data_src;
+    if (ce) {
+        if (!cessb_live)
+            cessb_reset();
+        cessb_run(oi, &h);
+    }
+    cessb_live = ce;
     *oq = m == AUDIO_TX_SSB_U ? h : -h;
 }
 
@@ -1571,6 +1592,7 @@ static void dsp_state_reset(void)
     nr_reset(&nr_rx);
     memset(nr_dline, 0, sizeof nr_dline);
     nr_dpos = 0;
+    cessb_reset();
 }
 
 static void dsp_check(void)

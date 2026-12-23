@@ -475,3 +475,16 @@ NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default
 ## LOW CUT (own; stock has none)
 
 - Range 50..400 Hz, default 50 (at first: 10..400, default 20); smaller stored values load as 50.
+
+## CESSB (own; stock has none)
+
+- `src/cessb.c` (host test `make test-cessb`), after D. Hershberger W9GR, QEX Nov/Dec 2014; overshoot
+  gain 1.95 and 3-sample peak window as WDSP osctrl.c. In `tx16()` after the Hilbert, 16 kHz: channel
+  centre shifted to 0 Hz -> envelope clip at 1 -> 97-tap low-pass -> overshoot control -> 97-tap
+  low-pass -> shifted back. Band = 20 Hz .. FILT + 100 Hz. LSB / USB voice only (not L-D / U-D, AM, NFM).
+- Why: the peak limiter bounds the audio, not the SSB envelope. Host test, FILT 2.7 kHz, envelope at
+  48 kHz off / on: speech-like 1.26 / 1.02, noise 1.53 / 1.04; mean power at equal PEP +1.4 / +3.1 dB.
+  Bass costs: -1 dB at 200 Hz, -5 dB at 100 Hz. Delay 97 samples = 6 ms.
+- CPU: qemu cycle model 50 % -> 73 % of the DSP interrupt period in SSB TX (EQ and COMP on); the same
+  model gives 48 % for SSB RX, measured ~38 % on the radio, so expect ~58 %. Not measured on the radio.
+- Own block v19 "GOPJ": `cessb`, word 11 byte 1 (0 / 1, default 0).

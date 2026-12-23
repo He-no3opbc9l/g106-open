@@ -394,9 +394,10 @@ phase is accumulated at 48 kHz (was 16 kHz: the sidebands of the peaks folded at
 The earlier chain ended in a slow peak limiter (125 ms release) after the pre-emphasis: every
 sibilant (+9 dB at 3 kHz) pulled the whole speech down. Simulation on two speech recordings:
 RMS deviation +3 dB (532 -> 751 Hz, 717 -> 1013 Hz at 2.5 kHz), p99.9 peaks ~5 kHz.
-NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default) / 5 kHz
+NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 (default) / 3.5 / 4 / 5 kHz, stored as 0 / 2 / 3 / 1
 (x6200 bands 10k / 15k; its 1 kHz / no-emphasis band is not ported). RX full scale follows it
 (discriminator / NFM DEV), so 5 kHz signals are not twice as loud with the 5 kHz setting.
+The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 6.9 / 8.6 kHz (simulated).
 
 ## Squelch (own; stock has none)
 

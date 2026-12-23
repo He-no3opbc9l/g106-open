@@ -157,11 +157,13 @@ static const char *const am_tx_names[] = {"OWN ", "G90 ", "G106"};
 static const char *const am_tx_names_ru[] = {"СВОЙ", "G90 ", "G106"};
 static const setting_t set_am_tx = {AM_TX_OWN, AM_TX_G106, "AM TX:", NULL, am_tx_names, am_tx_names_ru,
                                     &am_tx_type, 1, ST_OWN};
-/* Own: NFM deviation (TX at 1 kHz and RX full scale): 2.5 kHz narrow / 5 kHz (29.6 MHz FM). */
-static const char *const nfm_dev_names[] = {"2.5kHz", "5.0kHz"};
-static const char *const nfm_dev_names_ru[] = {"2.5кГц", "5.0кГц"};
+/* Own: NFM deviation (TX at 1 kHz and RX full scale): 2.5 kHz narrow .. 5 kHz (29.6 MHz FM).
+ * The highs exceed it by up to ~70 % (pre-emphasis), narrow receivers close on 5 kHz. */
+static const char *const nfm_dev_names[] = {"2.5kHz", "3.5kHz", "4.0kHz", "5.0kHz"};
+static const char *const nfm_dev_names_ru[] = {"2.5кГц", "3.5кГц", "4.0кГц", "5.0кГц"};
 static const setting_t set_nfm_dev = {NFM_DEV_2K5, NFM_DEV_5K, "NFM DEV:", NULL, nfm_dev_names, nfm_dev_names_ru,
                                       &nfm_dev, 1, ST_OWN};
+static const int nfm_dev_hz[NFM_DEV_COUNT] = {2500, 3500, 4000, 5000};
 static const setting_t set_comp = {0, 10, "COMP:", "%o", NULL, NULL, &comp_level, 1, ST_OWN};
 /* Own: receive AGC speed (HARD = stock). */
 static const char *const agc_names[] = {"OFF ", "SOFT", "MED ", "HARD"};
@@ -804,7 +806,7 @@ static void apply_settings(void)
     audio_set_cessb(cessb_level);
     audio_set_am_drive(am_drive);
     audio_set_am_type(am_tx_type);
-    audio_set_nfm_dev(nfm_dev == NFM_DEV_5K ? 5000 : 2500);
+    audio_set_nfm_dev(nfm_dev_hz[nfm_dev]);
     audio_set_agc(agc_mode);
     cwdec_set_level(cw_dec_level);
     apply_keyer();
@@ -1305,7 +1307,7 @@ static void setting_set(const setting_t *s, int v)
     if (s == &set_am_tx)
         audio_set_am_type(am_tx_type);
     if (s == &set_nfm_dev)
-        audio_set_nfm_dev(nfm_dev == NFM_DEV_5K ? 5000 : 2500);
+        audio_set_nfm_dev(nfm_dev_hz[nfm_dev]);
     if (s == &set_mic_gain)
         param2.mic_gain = mic_gain > 30 ? 30 : mic_gain;   /* stock block: stock range only */
     if (s == &set_agc)

@@ -111,7 +111,7 @@ void audio_set_am_drive(int level);
  * (stock carrier and power factors). */
 enum { AM_TX_OWN, AM_TX_G90, AM_TX_G106, AM_TX_COUNT };
 void audio_set_am_type(int type);
-/* Own: NFM peak deviation (RX full scale and TX), Hz: 2500 or 5000 (own block v16). */
+/* Own: NFM peak deviation (RX full scale and TX), Hz: 2500 .. 5000 (own block v16). */
 void audio_set_nfm_dev(int hz);
 /* Own: NFM squelch gate (the decision is made in radio.c from the S-meter level). */
 void audio_set_sql_gate(bool open);

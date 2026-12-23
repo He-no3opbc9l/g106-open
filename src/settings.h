@@ -141,8 +141,8 @@ enum { LANG_EN, LANG_RU, LANG_COUNT };
 extern uint8_t ui_lang;
 /* Own: AM TX chain AM_TX_OWN / AM_TX_G90 / AM_TX_G106 (audio.h), own block v15. */
 extern uint8_t am_tx_type;
-/* Own: NFM deviation 2.5 / 5 kHz (own block v16). */
-enum { NFM_DEV_2K5, NFM_DEV_5K, NFM_DEV_COUNT };
+/* Own: NFM deviation 2.5 / 3.5 / 4 / 5 kHz (own block v16, stored as 0 / 2 / 3 / 1). */
+enum { NFM_DEV_2K5, NFM_DEV_3K5, NFM_DEV_4K, NFM_DEV_5K, NFM_DEV_COUNT };
 extern uint8_t nfm_dev;
 /* Own: band label on the main screen, mode by band plan segment (bandplan.h) (own block v17). */
 extern uint8_t band_label;

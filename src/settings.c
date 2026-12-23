@@ -184,7 +184,7 @@ typedef struct {
     uint8_t rx_eq[3];           /* v13: RX EQ low / mid / high, dB + 12 (0..24) */
     uint8_t lang;               /* v14: UI language (LANG_EN / LANG_RU) */
     uint8_t am_tx;              /* v15: AM TX chain (AM_TX_OWN / AM_TX_G90 / AM_TX_G106) */
-    uint8_t nfm_dev;            /* v16: NFM deviation NFM_DEV_2K5 / NFM_DEV_5K */
+    uint8_t nfm_dev;            /* v16: NFM deviation, see nfm_dev_code */
     uint8_t band_label;         /* v17: band label 0 off / 1 on (v12..v16: pad, 0) */
     uint8_t auto_mode;          /* v17: mode by band plan segment 0 off / 1 on */
     uint8_t step_dot;           /* v18: 0.5 kHz tuning step, bit 0..2 = SSB / CW / AM+NFM (v12..v17: 0) */
@@ -253,13 +253,16 @@ static void own_defaults(void)
     cessb_level = 0;
 }
 
+/* Stored code of each NFM_DEV_*: 0 / 1 were 2.5 / 5 kHz before the steps between them came. */
+static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
+
 int settings_save_own(void)
 {
     own_block_t own = {OWN_MAGICJ, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
-                       nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev,
+                       nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev_code[nfm_dev],
                        band_label, auto_mode, step_dot, cessb_level, {0, 0}, {0}, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
@@ -484,8 +487,12 @@ int settings_load(void)
             ui_lang = own.lang < LANG_COUNT ? own.lang : LANG_EN;
         if (v15)
             am_tx_type = own.am_tx < AM_TX_COUNT ? own.am_tx : AM_TX_OWN;
-        if (v16)
-            nfm_dev = own.nfm_dev < NFM_DEV_COUNT ? own.nfm_dev : NFM_DEV_2K5;
+        if (v16) {
+            nfm_dev = NFM_DEV_2K5;
+            for (int k = 0; k < NFM_DEV_COUNT; k++)
+                if (own.nfm_dev == nfm_dev_code[k])
+                    nfm_dev = k;
+        }
         if (v17) {
             band_label = own.band_label & 1;
             auto_mode = own.auto_mode & 1;

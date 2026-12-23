@@ -188,7 +188,7 @@ static float blackman(int n, int len)
 }
 
 /* NFM state (see nfm_demod) */
-static volatile float nfm_dev = 2500.0f;        /* peak deviation at 1 kHz, Hz (NFM DEV: 2.5 / 5 kHz) */
+static volatile float nfm_dev = 2500.0f;        /* peak deviation at 1 kHz, Hz (NFM DEV: 2.5 .. 5 kHz) */
 #define NFM_RX_OUT  0.03f                       /* ~ AGC output level of SSB peaks */
 #define SIN_N       256
 static float sin_tab[SIN_N + 1];                /* one period + guard */

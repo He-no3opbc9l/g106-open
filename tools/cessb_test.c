@@ -233,6 +233,30 @@ int main(void)
             check(u1 < -50, "above the channel < -50 dB");
         }
 
+    printf("speech, FILT 2700: CESSB level -> envelope peak, mean power at equal PEP vs off, out of band\n");
+    double last = 0;
+    for (int d = 0; d <= 12; d += 3) {
+        double p0, m0, p1, m1, k = pow(10, d / 20.0);
+        gen(0);
+        band_pass(20, 2700);
+        analytic();
+        cessb_set_band(20, 2800);
+        cessb_reset();
+        for (int n = 0; n < N; n++) {
+            oi[n] = k * zi[n];
+            oq[n] = k * zq[n];
+            cessb_run(&oi[n], &oq[n]);
+        }
+        envelope(zi, zq, &p0, &m0);
+        envelope(oi, oq, &p1, &m1);
+        double g = db(m1 / (p1 * p1)) - db(m0 / (p0 * p0)), u = band_db(oi, oq, 3200, 8000);
+        printf("  %2d dB: %.3f  %+5.2f dB  %6.1f dB\n", d, p1, g, u);
+        check(p1 < 1.12, "envelope peak with drive");
+        check(g > last, "more drive, more mean power");
+        check(u < -50, "out of band with drive");
+        last = g;
+    }
+
     cessb_set_band(20, 2800);
     printf("FILT 2700, tone at 0.5:");
     static const double fs[] = {-300, -100, 0, 50, 100, 200, 300, 1000, 2400, 2700, 3100};

@@ -147,8 +147,8 @@ extern uint8_t nfm_dev;
 /* Own: band label on the main screen, mode by band plan segment (bandplan.h) (own block v17). */
 extern uint8_t band_label;
 extern uint8_t auto_mode;
-/* Own: controlled envelope SSB on TX (cessb.h) (own block v19). */
-extern uint8_t cessb_on;
+/* Own: controlled envelope SSB on TX (cessb.h) (own block v19): 0 = off, 1.. = 0, 1, .. dB. */
+extern uint8_t cessb_level;
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

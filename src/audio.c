@@ -1218,12 +1218,14 @@ static float compress(float y, float max_gain, float target)
 
 /* Own CESSB (cessb.c): SSB voice only, after the Hilbert; the peak limiter above bounds the audio,
  * not the envelope, which overshoots by up to ~60 %. */
-static volatile bool cessb_on;
+static volatile float cessb_drive;              /* gain into the envelope clipper, 0 = off */
 static bool cessb_live;                         /* ISR: the stage ran on the previous sample */
 
-void audio_set_cessb(bool on)
+void audio_set_cessb(int level)
 {
-    cessb_on = on;
+    if (level > CESSB_LEVEL_MAX)
+        level = CESSB_LEVEL_MAX;
+    cessb_drive = level > 0 ? powf(10.0f, (level - 1) / 20.0f) : 0.0f;
 }
 
 static void eq_set(eq_t dst[3], volatile bool *flat, int low_db, int mid_db, int high_db)
@@ -1466,11 +1468,17 @@ static void tx16(audio_mode_t m, float x, float *oi, float *oq)
     }
     float h = s0 + s1;
     *oi = w[HILB_D];
-    bool ce = cessb_on && !tx_data_src;
+    float drive = cessb_drive;
+    bool ce = drive > 0 && !tx_data_src;
     if (ce) {
         if (!cessb_live)
             cessb_reset();
-        cessb_run(oi, &h);
+        /* hilb_nz runs oldest to newest, so h = -Hilbert(x) here: cessb_run() keeps the positive
+         * frequencies only and wants +Hilbert (with h as is it removes the whole signal). */
+        float ci = *oi * drive, cq = -h * drive;
+        cessb_run(&ci, &cq);
+        *oi = ci;
+        h = -cq;
     }
     cessb_live = ce;
     *oq = m == AUDIO_TX_SSB_U ? h : -h;

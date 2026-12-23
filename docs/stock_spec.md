@@ -487,4 +487,9 @@ NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default
   Bass costs: -1 dB at 200 Hz, -5 dB at 100 Hz. Delay 97 samples = 6 ms.
 - CPU: qemu cycle model 50 % -> 73 % of the DSP interrupt period in SSB TX (EQ and COMP on); the same
   model gives 48 % for SSB RX, measured ~38 % on the radio, so expect ~58 %. Not measured on the radio.
-- Own block v19 "GOPJ": `cessb`, word 11 byte 1 (0 / 1, default 0).
+- Level: OFF or 0..12 dB of gain into the envelope clipper (Wolf "CESSB Compress": 0.1..20). Host test, speech-like,
+  mean power at equal PEP vs off: 0 / 3 / 6 / 9 / 12 dB -> +1.4 / +3.3 / +4.6 / +5.6 / +6.3 dB, envelope <= 1.04.
+- `cessb_run()` keeps positive frequencies and wants q = +Hilbert(i); `tx16()` computes -Hilbert (taps run oldest
+  to newest), so Q is negated around the call. The first version did not: no output at all with CESSB on.
+  `make test-tx` checks the real chain of audio.c (level and sideband, LSB / USB, every level; needs qemu-arm).
+- Own block v19 "GOPJ": `cessb`, word 11 byte 1 (0 = off, default; 1..13 = 0..12 dB; 1 was "on" = 0 dB).

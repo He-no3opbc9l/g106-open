@@ -188,7 +188,7 @@ typedef struct {
     uint8_t band_label;         /* v17: band label 0 off / 1 on (v12..v16: pad, 0) */
     uint8_t auto_mode;          /* v17: mode by band plan segment 0 off / 1 on */
     uint8_t step_dot;           /* v18: 0.5 kHz tuning step, bit 0..2 = SSB / CW / AM+NFM (v12..v17: 0) */
-    uint8_t cessb;              /* v19: controlled envelope SSB 0 off / 1 on (v12..v18: 0) */
+    uint8_t cessb;              /* v19: controlled envelope SSB 0 off / 1.. = 0, 1.. dB (v12..v18: 0) */
     uint8_t pad19[2];
     uint32_t rsv[3];            /* free for later versions, 0 */
     uint32_t crc;               /* v12+: word 15 */
@@ -221,7 +221,7 @@ uint8_t nfm_dev;
 uint8_t band_label;
 uint8_t auto_mode;
 uint8_t step_dot;
-uint8_t cessb_on;
+uint8_t cessb_level;
 
 static void own_defaults(void)
 {
@@ -250,7 +250,7 @@ static void own_defaults(void)
     band_label = 0;
     auto_mode = 0;
     step_dot = 0;
-    cessb_on = 0;
+    cessb_level = 0;
 }
 
 int settings_save_own(void)
@@ -260,7 +260,7 @@ int settings_save_own(void)
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
                        nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev,
-                       band_label, auto_mode, step_dot, cessb_on, {0, 0}, {0}, 0};
+                       band_label, auto_mode, step_dot, cessb_level, {0, 0}, {0}, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
 }
@@ -493,7 +493,7 @@ int settings_load(void)
         if (v18)
             step_dot = own.step_dot & 7;
         if (v19)
-            cessb_on = own.cessb & 1;
+            cessb_level = own.cessb <= CESSB_LEVEL_MAX ? own.cessb : 0;
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;

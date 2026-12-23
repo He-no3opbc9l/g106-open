@@ -68,8 +68,10 @@ void audio_set_mic_eq(int low_db, int mid_db, int high_db);
 void audio_set_rx_eq(int low_db, int mid_db, int high_db);
 /* Own: speech compressor 0 = off .. 10 (max boost 2 dB per step), microphone only. */
 void audio_set_comp(int level);
-/* Own: controlled envelope SSB (cessb.c): SSB voice TX (LSB / USB, not the data input). */
-void audio_set_cessb(bool on);
+/* Own: controlled envelope SSB (cessb.c): SSB voice TX (LSB / USB, not the data input).
+ * Level 0 = off, 1.. = 0, 1, .. dB of extra gain into the envelope clipper. */
+#define CESSB_LEVEL_MAX 13
+void audio_set_cessb(int level);
 /* TX audio source: false = microphone (left ADC), true = line/data input (right ADC). */
 void audio_set_tx_source(bool data);
 float audio_tx_level(void);

@@ -89,6 +89,7 @@ typedef struct {
                                        "%r" = signed offset from the middle of the range,
                                        "%p" = 0.01 ppm shown as "+1.23ppm",
                                        "%a" = dB, 0 shown as "AUTO"/"АВТО",
+                                       "%c" = 0 shown as "OFF"/"ВЫКЛ", else value - 1 in dB,
                                        "%H" = integer Hz / Гц,
                                        "%M" = integer ms / мс,
                                        "%W" = integer WPM / зн/м */
@@ -189,8 +190,8 @@ static const setting_t set_cw_dec = {0, 1, "CW DECODER:", NULL, onoff_names, ono
 static const setting_t set_sql_on = {0, 1, "SQUELCH:", NULL, onoff_names, onoff_names_ru, &sql_on, 1, ST_OWN};
 static const setting_t set_cw_dec_lvl = {0, CW_DEC_LEVEL_MAX, "DEC LEVEL:", "%a", NULL, NULL,
                                          &cw_dec_level, 1, ST_OWN};
-/* Own: controlled envelope SSB (cessb.c), LSB / USB voice TX. */
-static const setting_t set_cessb = {0, 1, "CESSB:", NULL, onoff_names, onoff_names_ru, &cessb_on, 1, ST_OWN};
+/* Own: controlled envelope SSB (cessb.c), LSB / USB voice TX: OFF or 0..12 dB of drive. */
+static const setting_t set_cessb = {0, CESSB_LEVEL_MAX, "CESSB:", "%c", NULL, NULL, &cessb_level, 1, ST_OWN};
 /* Own: receive noise reduction (nr.c) on / off and strength (gain floor -6 .. -24 dB). */
 static const setting_t set_nr = {0, 1, "NR:", NULL, onoff_names, onoff_names_ru, &nr_on, 1, ST_OWN};
 static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL, NULL, &nr_level, 1, ST_OWN};
@@ -800,7 +801,7 @@ static void apply_settings(void)
     }
     audio_set_mic_eq(mic_eq[0] - 12, mic_eq[1] - 12, mic_eq[2] - 12);
     audio_set_comp(comp_level);
-    audio_set_cessb(cessb_on);
+    audio_set_cessb(cessb_level);
     audio_set_am_drive(am_drive);
     audio_set_am_type(am_tx_type);
     audio_set_nfm_dev(nfm_dev == NFM_DEV_5K ? 5000 : 2500);
@@ -1298,7 +1299,7 @@ static void setting_set(const setting_t *s, int v)
     if (s == &set_comp)
         audio_set_comp(comp_level);
     if (s == &set_cessb)
-        audio_set_cessb(cessb_on);
+        audio_set_cessb(cessb_level);
     if (s == &set_am_drive)
         audio_set_am_drive(am_drive);
     if (s == &set_am_tx)
@@ -1374,6 +1375,8 @@ static void setting_text(const setting_t *s, int val, char *v, size_t n)
         snprintf(v, n, "%c%d.%02dppm", val < 0 ? '-' : '+', abs(val) / 100, abs(val) % 100);
     else if (!strcmp(s->fmt, "%a"))
         val ? snprintf(v, n, "%d %s", val, TR("dB", "дБ")) : snprintf(v, n, "%s", TR("AUTO", "АВТО"));
+    else if (!strcmp(s->fmt, "%c"))
+        val ? snprintf(v, n, "%d %s", val - 1, TR("dB", "дБ")) : snprintf(v, n, "%s", TR("OFF", "ВЫКЛ"));
     else if (!strcmp(s->fmt, "%h"))
         snprintf(v, n, "%d.%d%s", val / 2, val % 2 * 5, TR("dB", "дБ"));
     else if (!strcmp(s->fmt, "%H"))

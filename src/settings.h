@@ -116,8 +116,8 @@ extern uint8_t lcd_contrast_lvl;
 /* Own setting FREQ CAL: VersaClock reference crystal error in 0.01 ppm (+-50 ppm). */
 #define FREQ_CAL_MAX 5000
 extern int16_t freq_cal;
-/* Own setting LOW CUT: common high-pass, 10..400 Hz (own block v9). */
-#define LOW_CUT_MIN 10
+/* Own setting LOW CUT: common high-pass, 50..400 Hz (own block v9; at first 10..400). */
+#define LOW_CUT_MIN 50
 #define LOW_CUT_MAX 400
 extern int16_t low_cut_hz;
 #define AM_DRIVE_DEFAULT 6

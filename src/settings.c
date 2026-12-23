@@ -170,7 +170,7 @@ typedef struct {
     uint8_t filt[3];            /* v5: FILT DATA / AM / NFM */
     uint8_t am_drive;             /* v8: AM TX carrier level 1..20 (was the AM depth 0..100 %; v1..v7: pad) */
     int16_t freq_cal;           /* v7: reference crystal error, 0.01 ppm */
-    uint16_t low_cut;           /* v9: LOW CUT 10..400 Hz (v1..v8: pad, 0) */
+    uint16_t low_cut;           /* v9: LOW CUT 50..400 Hz (v1..v8: pad, 0; may hold 10..49 from older builds) */
     uint8_t cw_dec;             /* v10: CW decoder 0 off / 1 on */
     uint8_t cw_dec_level;       /* v10: 0 = AUTO, 1..20 dB over the noise floor */
     uint8_t ssb_sql;            /* v11: SSB squelch 0..30 (v1..v10: pad, 0) */
@@ -236,7 +236,7 @@ static void own_defaults(void)
     lcd_contrast_lvl = CONTRAST_STOCK;
     am_drive = AM_DRIVE_DEFAULT;
     freq_cal = 0;
-    low_cut_hz = 20;
+    low_cut_hz = LOW_CUT_MIN;
     cw_dec = 0;
     cw_dec_level = 0;
     nr_on = 0;
@@ -456,7 +456,7 @@ int settings_load(void)
         if (v7)
             freq_cal = own.freq_cal >= -FREQ_CAL_MAX && own.freq_cal <= FREQ_CAL_MAX ? own.freq_cal : 0;
         if (v9)
-            low_cut_hz = own.low_cut >= LOW_CUT_MIN && own.low_cut <= LOW_CUT_MAX ? own.low_cut : 20;
+            low_cut_hz = own.low_cut >= LOW_CUT_MIN && own.low_cut <= LOW_CUT_MAX ? own.low_cut : LOW_CUT_MIN;
         if (v8)
             am_drive = own.am_drive >= 1 && own.am_drive <= AM_DRIVE_MAX ? own.am_drive : AM_DRIVE_DEFAULT;
         if (v10) {

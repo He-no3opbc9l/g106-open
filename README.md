@@ -74,7 +74,7 @@ Deliberate differences from stock:
 | TUNE push | step digit cursor (stock: opens the soft-key panel, which the F1..F4 keys open anyway): push = one place to the right (smaller step), hold 0.5 s = one place to the left, both wrap; only the Hz and kHz digits (1 Hz .. 100 kHz) and the dot between them, never MHz (BAND-/BAND+ long still reaches them) |
 | 0.5 kHz step | step cursor on the dot between kHz and Hz (between the 100 Hz and 1 kHz digits, TUNE push or BAND-/BAND+ long) = 500 Hz per detent; remembered per mode group like the other steps (stock firmware sees 100 Hz there) |
 | FILT | RX/TX audio filter, own width per mode group: SSB, DATA (L-D/U-D), AM 2.0–6.0 kHz, NFM 2.0–3.0 kHz; low cut 20 Hz (NFM 300 Hz); in CW it opens CWF (soft-key page 6) |
-| LOW CUT | common low cut (high-pass, 4th order) 10–400 Hz for all modes, RX and TX (default 20 Hz; NFM keeps its fixed 300 Hz cut below it) (SETTINGS > RX) |
+| LOW CUT | common low cut (high-pass, 4th order) 50–400 Hz for all modes, RX and TX (default 50 Hz; NFM keeps its fixed 300 Hz cut below it) (SETTINGS > RX) |
 | RX EQ | 3-band receive equaliser (300 Hz, 1.2 kHz, 2.5 kHz, −12..+12 dB) in SETTINGS > RX; bypassed in data modes (L-D/U-D) |
 | CW filter | 191-tap FIR around the CW tone (>75 dB stopband rejection for 250 / 500 Hz, plus 2 biquads for 50 Hz) |
 | SCOPE ZOOM | spectrum zoom 1.0–3.0× (page 6, ZOOM soft key; also SETTINGS menu); BIG SCOPE also shows the S-meter |

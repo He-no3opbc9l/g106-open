@@ -471,3 +471,7 @@ NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default
 - The stock work params digit (0x0C24..) stays 2 while the cursor is on the dot, so stock gets a valid
   table index (100 Hz). Own block v18 "GOPI": `step_dot`, word 11 byte 0, bit 0..2 = SSB / CW / AM+NFM;
   a bit counts only while the stock digit is still 2.
+
+## LOW CUT (own; stock has none)
+
+- Range 50..400 Hz, default 50 (at first: 10..400, default 20); smaller stored values load as 50.

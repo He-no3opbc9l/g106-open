@@ -236,7 +236,7 @@ static void dsp_init(void)
         pre_b1 = b1 / g;
         pre_a1 = a1;
     }
-    audio_set_low_cut(20);
+    audio_set_low_cut(50);
     design_lpf(h_dec, NDEC, 8000.0f / AUDIO_FS);
     /* y48[3n+p] = 3 * sum_k h[p + 3k] * y16[n - k]; window is oldest..newest. */
     for (int p = 0; p < DEC; p++)
@@ -361,7 +361,7 @@ static inline void cwd_push(float x)
     }
 }
 
-/* Own LOW CUT: common high-pass for all modes, 10..400 Hz, 4th-order Butterworth (two RBJ biquads,
+/* Own LOW CUT: common high-pass for all modes, 50..400 Hz, 4th-order Butterworth (two RBJ biquads,
  * Q 0.5412 / 1.3066) at 16 kHz. One filter in the RX chain (before the AGC), one in TX (SSB / NFM /
  * data, ahead of EQ and compressor); AM TX uses it too (envelope built after it). */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } hp_t;

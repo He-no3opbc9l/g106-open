@@ -112,9 +112,9 @@ memory mode; key combo 0x406 toggles lock; 0x202 (tune push) -> 0x08031a98; othe
 | key | short | long |
 |---|---|---|
 | MODE 0x401 | next enabled mode (table 0x08038a54: CWR, NFM disabled) | toggle preamp (VFO flags bit0 -> PC9) |
-| BAND- 0x402 / BAND+ 0x404 | band slot -/+ (ham slots only unless FULL BAND), or memory ch in memory mode | step digit +1 / -1 (wraps 0..7) |
+| BAND- 0x402 / BAND+ 0x404 | band slot -/+ (ham slots only unless FULL BAND), or memory ch in memory mode | step digit +1 / -1 (wraps 0..7; own firmware: also the kHz / Hz dot = 0.5 kHz) |
 | BAND- + BAND+ 0x406 | lock | |
-| tune push 0x202 | open / close soft-key panel (own firmware: step digit cursor right instead, Hz / kHz digits only) | (own, 0.5 s: step digit cursor left) |
+| tune push 0x202 | open / close soft-key panel (own firmware: step digit cursor right instead, Hz / kHz digits and the dot between them only) | (own, 0.5 s: step digit cursor left) |
 | vol push 0x204 | toggle flags bit7 -> PB0 | (own, 1 s: open SETTINGS menu) |
 | F1..F4 0x101 0x102 0x104 0x201 | soft key of current page; first press with the panel closed only opens it | second function (only QSK) |
 
@@ -463,3 +463,11 @@ NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default
   memories, A/B or in TX (a mode change reroutes the codec). CWR is kept in CW segments. The tuning
   step follows the mode class (SSB / CW / AM+NFM), so it can change at a segment edge.
 - Own block v17 "GOPH": `band_label`, `auto_mode` (0 / 1, default 0) in the former pad bytes of word 10.
+
+## 0.5 kHz tuning step (own; stock has only 10^digit)
+
+- Step cursor position between digit 2 (100 Hz) and digit 3 (1 kHz): the kHz / Hz dot of the main
+  frequency is drawn inverted, 500 Hz per detent (added to the frequency, no rounding, as the other steps).
+- The stock work params digit (0x0C24..) stays 2 while the cursor is on the dot, so stock gets a valid
+  table index (100 Hz). Own block v18 "GOPI": `step_dot`, word 11 byte 0, bit 0..2 = SSB / CW / AM+NFM;
+  a bit counts only while the stock digit is still 2.

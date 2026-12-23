@@ -132,6 +132,10 @@ extern uint8_t cw_dec_level;
 #define NR_LEVEL_DEFAULT 5
 extern uint8_t nr_on;
 extern uint8_t nr_level;
+/* Own: tuning step 0.5 kHz (cursor on the kHz / Hz dot), bit per mode class like wp.digit[] (own
+ * block v18). Only valid while wp.digit[] of the class is STEP_DOT_DIGIT (what stock sees). */
+#define STEP_DOT_DIGIT 2
+extern uint8_t step_dot;
 /* Own: UI language (own block v14). */
 enum { LANG_EN, LANG_RU, LANG_COUNT };
 extern uint8_t ui_lang;

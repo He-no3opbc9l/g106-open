@@ -1,7 +1,8 @@
 /* Main receiver screen and controls, following stock behaviour (docs/stock_spec.md):
  *   screen: stock layout (0x08034374): top bar icons + mode, VFO label + big frequency with the
  *           tuning-step digit inverted, other VFO below, S-meter at y 42
- *   tune encoder: frequency += 10^digit (550 kHz .. 30 MHz), ignored when locked;
+ *   tune encoder: frequency += 10^digit, or 500 Hz with the cursor on the kHz / Hz dot (own)
+ *                 (550 kHz .. 30 MHz), ignored when locked;
  *                 memory mode: next/previous stored channel;
  *                 while the soft-key panel is open it selects the page (1..5)
  *   tune push: step digit cursor right over Hz / kHz (own; stock: open/close the soft-key panel), long 0.5 s: left
@@ -250,9 +251,32 @@ static int mode_class(int mode)
     return mode <= MODE_UD ? 0 : mode <= MODE_CWR ? 1 : 2;
 }
 
-static int16_t *digit(void)
+/* Tuning step cursor of the current mode class, right to left: 1 Hz, 10 Hz, 100 Hz, STEP_DOT = the
+ * dot between kHz and Hz = 500 Hz (own), 1 kHz .. 10 MHz. Stock's digit field only knows 0..7: on
+ * the dot it holds STEP_DOT_DIGIT (100 Hz) and the own block has the rest. */
+enum { STEP_1HZ, STEP_DOT = 3, STEP_100KHZ = 6, STEP_10MHZ = 8 };
+
+static int step_pos(void)
 {
-    return &wp.digit[mode_class(cur()->mode)];
+    int c = mode_class(cur()->mode), d = wp.digit[c];
+    if (d == STEP_DOT_DIGIT && (step_dot >> c & 1))
+        return STEP_DOT;
+    return d < STEP_DOT ? d : d + 1;
+}
+
+static void step_set(int pos)
+{
+    int c = mode_class(cur()->mode);
+    step_dot &= ~(1u << c);
+    if (pos == STEP_DOT)
+        step_dot |= 1u << c;
+    wp.digit[c] = pos == STEP_DOT ? STEP_DOT_DIGIT : pos < STEP_DOT ? pos : pos - 1;
+}
+
+static uint32_t step_hz(void)
+{
+    static const uint32_t hz[] = {1, 10, 100, 500, 1000, 10000, 100000, 1000000, 10000000};
+    return hz[step_pos()];
 }
 
 /* The digipot powers up at full volume. A boot-time write can get lost (stock retries 3 times
@@ -882,16 +906,16 @@ static void fmt_freq(char *buf, uint32_t f)
              (unsigned long)(f / 1000 % 1000), (unsigned long)(f % 1000));
 }
 
-/* Big frequency; digit index 7 = 10 MHz ... 0 = 1 Hz, `hl` digit drawn inverted (stock),
- * hl < 0: no highlight. */
+/* Big frequency; the character at step cursor position `hl` (step_pos: STEP_10MHZ .. STEP_1HZ, own:
+ * also the kHz / Hz dot) is drawn inverted, hl < 0: no highlight. */
 static void draw_main_freq(uint32_t f, int hl)
 {
     char s[12], one[2] = {0};
     fmt_freq(s, f);
-    int x = 13, d = 7;
-    for (const char *p = s; *p; p++) {
-        one[0] = *p;
-        bool inv = *p != '.' && d-- == hl;
+    int x = 13;
+    for (int i = 0; s[i]; i++) {        /* "MM.kkk.hhh": the MHz dot (i = 2) is no step */
+        one[0] = s[i];
+        bool inv = hl >= 0 && i != 2 && hl == (i < 2 ? STEP_10MHZ - i : STEP_10MHZ + 1 - i);
         x = lcd_text_f(&font_freq, x, 10, one, inv);
     }
 }
@@ -2728,7 +2752,7 @@ static void draw(void)
     if (nr_active(v->mode) && state != UI_MC)  /* own: NR on, small tag over the VFO letter */
         lcd_text_f(&font6, 2, 11, "NR", false);
     lcd_text_f(&font8, 3, 19, vi ? "B" : "A", false);
-    draw_main_freq(v->freq, state == UI_MAIN || state == UI_MSGBOX ? *digit() : -1);
+    draw_main_freq(v->freq, state == UI_MAIN || state == UI_MSGBOX ? step_pos() : -1);
 
     bool cwd = cwdec_shown(v->mode) && state != UI_MC && state != UI_MW && state != UI_EDIT && !stx;
     if (popup_until && now < popup_until) {
@@ -2853,8 +2877,8 @@ static void handle_key(int ev)
     } else if (code == KEY_BAND_DOWN || code == KEY_BAND_UP) {
         int dir = code == KEY_BAND_UP ? 1 : -1;
         if (lng) {
-            int d = *digit() - dir;             /* BAND- long: digit +1 (left) */
-            *digit() = d < 0 ? 7 : d > 7 ? 0 : d;
+            int p = step_pos() - dir;           /* BAND- long: one place to the left */
+            step_set(p < 0 ? STEP_10MHZ : p > STEP_10MHZ ? 0 : p);
         } else if (memory_mode()) {
             memory_step(dir);
         } else {
@@ -2869,12 +2893,12 @@ static void handle_key(int ev)
         }
     } else if (code == KEY_TUNE_PUSH) {
         /* own (stock: open / close the soft-key panel, which F1..F4 open anyway): step digit cursor
-         * over Hz and kHz only (digits 0..5, never MHz): push = one place to the right (smaller
+         * over Hz, the dot (0.5 kHz) and kHz only (never MHz): push = one place to the right (smaller
          * step), hold 0.5 s = one place to the left, both wrap. A digit set to MHz by BAND long
          * counts as beyond the left end: push goes to 100 kHz, hold wraps to 1 Hz. */
-        int d = *digit();
-        d = d > 5 ? (lng ? 0 : 5) : d + (lng ? 1 : -1);
-        *digit() = d < 0 ? 5 : d > 5 ? 0 : d;
+        int p = step_pos();
+        p = p > STEP_100KHZ ? (lng ? STEP_1HZ : STEP_100KHZ) : p + (lng ? 1 : -1);
+        step_set(p < 0 ? STEP_100KHZ : p > STEP_100KHZ ? STEP_1HZ : p);
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
         bool open = panel_until && millis() < panel_until;
         panel_until = millis() + PANEL_MS;
@@ -2940,10 +2964,7 @@ static void tune(int d, uint32_t now)
     } else if (memory_mode()) {
         memory_step(d > 0 ? 1 : -1);
     } else {
-        uint32_t st = 1;
-        for (int i = 0; i < *digit(); i++)
-            st *= 10;
-        int64_t f = (int64_t)cur()->freq + (int64_t)d * st;
+        int64_t f = (int64_t)cur()->freq + (int64_t)d * step_hz();
         uint32_t from = cur()->freq;
         radio_set_freq(f < (int64_t)F_MIN ? F_MIN : (uint32_t)f);
         int m = auto_mode_for(from, cur()->freq, cur()->mode);

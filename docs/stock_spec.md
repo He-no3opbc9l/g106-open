@@ -453,4 +453,13 @@ NFM DEV (own block v16 "GOPG", byte in word 10; SETTINGS > TX): 2.5 kHz (default
   while audio is still `AUDIO_OFF`, re-locking both I2S slaves on settled codec clocks.
 - SETTINGS menu: G90-style vertical menus: root category list (`RECEIVE` / `TRANSMIT` / `CW` / `DISPLAY` / `SYSTEM` / `CALIBRATION`; RU: `ПРИЁМ` / `ПЕРЕДАЧА` / `CW` / `ЭКРАН` / `СИСТЕМА` / `КАЛИБРОВКА`) -> item list -> submenus (`FILTERS`, `EQUALIZER`, `MIC EQ` show a `CAT>SUB` title bar); title bar y 0..9, 5 list rows y 10..54 + `font8` footer y 56. Bilingual EN/RU UI (`ui_lang`, `SYSTEM > LANGUAGE`), own EEPROM block v14 `"GOPE"` (word 9 `lang` byte), UTF-8 Cyrillic decoding in `display.c` using `font8_cyr_bits` / `font16_cyr_bits` (`src/font_cyr.c`). 2-option settings toggle in place; 3+ option settings open a choice list (original marked); numeric settings open a full-screen `font16` + bar editor (`%e` / `%r` / negative `min` fill from zero). `TUNE_PUSH` short = enter / OK, `TUNE_PUSH` 0.5 s = back / cancel.
 
+## Band label and AUTO MODE (own; stock has neither)
 
+- `src/bandplan.c`: one table of segments (100 Hz units, kind, metres, mode), edges from the SDR++
+  band plans russia.json, gaps from united-kingdom.json; ham segments refined with IARU Region 1
+  (16 Oct 2020). No segment = no label, mode unchanged.
+- AUTO MODE (`auto_mode_for` in radio.c) acts when the dial enters another segment, when it is
+  switched on, and on BAND-/BAND+ into a slot that still holds its default frequency. Not for CAT,
+  memories, A/B or in TX (a mode change reroutes the codec). CWR is kept in CW segments. The tuning
+  step follows the mode class (SSB / CW / AM+NFM), so it can change at a segment edge.
+- Own block v17 "GOPH": `band_label`, `auto_mode` (0 / 1, default 0) in the former pad bytes of word 10.

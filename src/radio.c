@@ -45,6 +45,7 @@
 #include "cat.h"
 #include "i2c.h"
 #include "versaclock.h"
+#include "bandplan.h"
 
 #define F_MIN 550000u
 #define F_MAX 30000000u
@@ -190,6 +191,9 @@ static const setting_t set_cw_dec_lvl = {0, CW_DEC_LEVEL_MAX, "DEC LEVEL:", "%a"
 /* Own: receive noise reduction (nr.c) on / off and strength (gain floor -6 .. -24 dB). */
 static const setting_t set_nr = {0, 1, "NR:", NULL, onoff_names, onoff_names_ru, &nr_on, 1, ST_OWN};
 static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL, NULL, &nr_level, 1, ST_OWN};
+/* Own: band label on the main screen; AUTO MODE = mode by band plan segment (bandplan.c). */
+static const setting_t set_band_label = {0, 1, "BAND LABEL:", NULL, onoff_names, onoff_names_ru, &band_label, 1, ST_OWN};
+static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
 /* Own: UI language (English / Russian). */
 static const char *const lang_names[] = {"ENGLISH", "РУССКИЙ"};
 static const setting_t set_lang = {LANG_EN, LANG_RU, "LANGUAGE:", NULL, lang_names, NULL, &ui_lang, 1, ST_OWN};
@@ -497,6 +501,18 @@ void radio_set_mode(int m)
 {
     cur()->mode = m;
     apply_mode();
+}
+
+/* Own AUTO MODE: mode for a move from `from` to `to` Hz (from = 0: always a new segment). Only
+ * entering another band plan segment changes the mode, so a mode picked by hand stays inside it;
+ * CWR counts as CW, frequencies outside the plan keep the mode. */
+static int auto_mode_for(uint32_t from, uint32_t to, int mode)
+{
+    int seg = bandplan_find(to);
+    if (!auto_mode || seg < 0 || (from && bandplan_find(from) == seg))
+        return mode;
+    int m = bandplan_mode(seg);
+    return m == MODE_CW && mode == MODE_CWR ? mode : m;
 }
 
 /* Recall channel `ch` into the working copy (memory mode). */
@@ -854,6 +870,8 @@ static void band_step(int dir)
     vfo_t v = band_slots[next];
     if (v.freq < F_MIN || v.freq > F_MAX || band_slot_of(v.freq) != next)
         v.freq = band_slot_default(next);
+    if (v.freq == band_slot_default(next))      /* never tuned: no mode of the user's to keep */
+        v.mode = auto_mode_for(0, v.freq, v.mode);
     *cur() = v;
     apply_all();
 }
@@ -1266,6 +1284,8 @@ static void setting_set(const setting_t *s, int v)
         cwdec_set_level(cw_dec_level);
     if (s == &set_nr || s == &set_nr_level)
         apply_nr();
+    if (s == &set_auto_mode && !memory_mode() && !txing)
+        radio_set_mode(auto_mode_for(0, cur()->freq, cur()->mode));
     if (s == &set_cw_tone || s == &set_key_speed || s == &set_key_mode || s == &set_iambic ||
         s == &set_cw_ratio || s == &set_qsk_time)
         apply_keyer();
@@ -1800,6 +1820,7 @@ static const mitem_t mi_disp[] = {
     {L("SCOPE", "СПЕКТР"), MI_SET, &set_disp},
     {L("SCOPE ZOOM", "МАСШТАБ"), MI_SET, &set_zoom},
     {L("CONTRAST", "КОНТРАСТ"), MI_SET, &set_contrast},
+    {L("BAND LABEL", "МЕТКА ДИАП."), MI_SET, &set_band_label},
 };
 static const mcat_t cat_disp = MCAT("DISPLAY", "ЭКРАН", mi_disp);
 
@@ -1807,6 +1828,7 @@ static const mitem_t mi_sys[] = {
     {L("LANGUAGE", "ЯЗЫК"), MI_SET, &set_lang},
     {L("KEY BEEP", "ЗВУК КНОП."), MI_BEEP, NULL},
     {L("BANDS", "ДИАПАЗОНЫ"), MI_BANDS, NULL},
+    {L("AUTO MODE", "АВТОМОДУЛЯЦИЯ"), MI_SET, &set_auto_mode},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
@@ -2615,6 +2637,36 @@ static void draw_fm(void)
     lcd_text_f(&font8, 0, 55, TR("QUIT   <     >", "ВЫХ.   <     >"), false);
 }
 
+/* Own band label (SETTINGS > DISPLAY > BAND LABEL) of the frequency on the main line: top right
+ * corner; the icons there keep their stock places, so the label takes the rightmost gap that is
+ * wide enough. No gap: right end of line 2 if that is free (`line2`). */
+static void draw_band_label(const vfo_t *v, bool line2)
+{
+    char t[16];
+    int seg = band_label ? bandplan_find(v->freq) : -1;
+    if (seg < 0)
+        return;
+    bandplan_label(seg, ui_lang, t, sizeof t);
+    int w = lcd_text_width(&font8, t);
+    const struct { int x, w; bool on; } icon[] = {      /* top bar, right to left */
+        {109, icon_x109.w, wp.flags & WP_FLAG_QSK}, {86, icon_x86.w, wp.flags & WP_FLAG_SPLIT},
+        {75, icon_cat.w, cat_link()}, {63, icon_x63.w, wp.flags & WP_FLAG_LOCK},
+        {50, icon_x50.w, v->flags & 1}, {26, 18, true},   /* the last one = mode name */
+    };
+    int right = 128;                    /* first column not available */
+    for (unsigned i = 0; i < sizeof icon / sizeof icon[0]; i++) {
+        if (!icon[i].on)
+            continue;
+        if (right - w >= icon[i].x + icon[i].w + 2) {
+            lcd_text_f(&font8, right - w, 1, t, false);
+            return;
+        }
+        right = icon[i].x - 2;
+    }
+    if (line2)
+        lcd_text_f(&font8, 128 - w, 31, t, false);
+}
+
 static void draw(void)
 {
     char s[12];
@@ -2688,6 +2740,7 @@ static void draw(void)
         fmt_freq(s, wp.vfo[!vi].freq);
         lcd_text_f(&font8, 16, 31, s, false);
     }
+    draw_band_label(v, disp_mode != 2 && !cwd && !memory_mode() && state != UI_MW && state != UI_MC);
 
     switch (state) {
     case UI_MW:
@@ -2891,7 +2944,11 @@ static void tune(int d, uint32_t now)
         for (int i = 0; i < *digit(); i++)
             st *= 10;
         int64_t f = (int64_t)cur()->freq + (int64_t)d * st;
+        uint32_t from = cur()->freq;
         radio_set_freq(f < (int64_t)F_MIN ? F_MIN : (uint32_t)f);
+        int m = auto_mode_for(from, cur()->freq, cur()->mode);
+        if (m != cur()->mode && !txing)         /* a mode change would reroute the codec in TX */
+            radio_set_mode(m);
     }
     dirty = true;
 }

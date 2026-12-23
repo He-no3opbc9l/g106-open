@@ -140,6 +140,9 @@ extern uint8_t am_tx_type;
 /* Own: NFM deviation 2.5 / 5 kHz (own block v16). */
 enum { NFM_DEV_2K5, NFM_DEV_5K, NFM_DEV_COUNT };
 extern uint8_t nfm_dev;
+/* Own: band label on the main screen, mode by band plan segment (bandplan.h) (own block v17). */
+extern uint8_t band_label;
+extern uint8_t auto_mode;
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

@@ -106,6 +106,11 @@ test-cessb: | $(BUILD)
 	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/cessb_test.c src/cessb.c -lm -o $(BUILD)/cessb_test
 	$(BUILD)/cessb_test
 
+# Host test of the S-meter level (src/spectrum.c): carriers, noise, neighbours, calibration.
+test-smeter: | $(BUILD)
+	$(HOSTCC) -O2 -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Isrc tools/smeter_test.c src/spectrum.c -lm -o $(BUILD)/smeter_test
+	$(BUILD)/smeter_test
+
 # The real SSB voice TX chain of src/audio.c (mic -> I/Q), M4 build under qemu-arm.
 test-tx: | $(BUILD)
 	$(CC) $(ARCH) -std=c11 -O2 -ffp-contract=fast -ffreestanding -Isrc tools/tx_test.c src/cessb.c src/nr.c \

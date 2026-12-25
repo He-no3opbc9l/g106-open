@@ -403,11 +403,11 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
 
 - S-meter squelch for NFM and SSB (LSB / USB only; L-D / U-D stay open for data software). Decided
   in radio.c (`squelch_poll`) per scope frame (~40 ms) from the FFT S-meter level (`spectrum_dbm`,
-  peak bin inside the passband): opens at level x 2 on the 0..100 meter scale (= dB above
+  power inside the passband, see "S-meter level"): opens at level x 2 on the 0..100 meter scale (= dB above
   -121 dBm), closes 3 dB below after a hang (NFM 150 ms, SSB 500 ms: SSB has no carrier, the level
   drops between words). The gate is applied in audio.c (`audio_set_sql_gate`, 5 ms ramp at 16 kHz)
   after the NFM de-emphasis / after the SSB AGC; always open in TX.
-- Levels `nfm_sql` (default 9) and `ssb_sql` (default 0 = OFF), master switch `sql_on` (default on,
+- Levels `nfm_sql` (default 16; 9 before own block v23) and `ssb_sql` (default 0 = OFF), master switch `sql_on` (default on,
   levels kept while off). Own EEPROM block v11 "GOPB" (0x1F00, CRC over 7 words): `ssb_sql`,
   `sql_on` in the former pad4 bytes; older blocks load as SSB OFF, squelch on.
 - UI: SQL soft key (page 6) edits the level of the current mode (LSB / USB -> SSB SQL, else NFM SQL),
@@ -447,7 +447,7 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
   (100 Hz + 2 cascaded RBJ biquads for 50 Hz).
 - Scope / S-meter: in RX (`!tx`), `spectrum_poll` subtracts the frame's complex mean before windowing
   and interpolates bin 512 from bins 511/513 to suppress residual DC; CW / CWR S-meter passband
-  excludes bins 512..514 (`515..535` / `489..509`). BIG SCOPE (`disp_mode == 2`) draws the S-meter
+  excluded bins 512..514 (`515..535` / `489..509`; TX only now, see "S-meter level"). BIG SCOPE (`disp_mode == 2`) draws the S-meter
   at y 31 above a 26 px scope (drops to y 42 + 15 px scope when line 2 holds a popup, CW decoder or
   MEMO tag).
 - Cold-start I2S re-lock: `radio_init()` calls `audio_i2s_restart()` right after the 3 s boot screen
@@ -513,4 +513,18 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
 - Beacon (`beacon_poll`): message, pause after the end of TX, repeat. Never stored as on.
 - Band plan: rows of `plan[]` have a region mask. Sources: IARU Region 2 plan (Sept 2020), Region 3 document R3-004 (3 Sept 2019).
 - Own block v21 "GOPL": `band_region` word 12 byte 0; v22 "GOPM": `beacon_msg` byte 1, `beacon_pause` (s) bytes 2..3.
-  "GOPN" is the magic of v1: skip it for the next version.
+  "GOPN" is the magic of v1, so v23 is "GOPO".
+
+## S-meter level (own; stock formula only in TX)
+
+- Stock: strongest FFT bin (47 Hz) of a fixed range per mode, L-D / U-D over the whole 48 kHz span; label "S9+10" from
+  S9 + 1 dB on; constants 16 - 15 dB and 12 dB for the preamp, no calibration of any kind.
+- Own, RX: power summed over the real passband (`meter_band()` in radio.c) / 1.5 (Hann noise bandwidth), same constants, so
+  a carrier reads as in stock (without the up to 1.4 dB loss between two bins). LSB / USB / L-D / U-D: max(LOW CUT, 150 Hz)
+  .. FILT on the sideband in use; CW / CWR: tone +- half the CW filter (50 Hz: +-94 Hz, the FFT resolution); AM: +-FILT AM;
+  NFM: +-(NFM DEV + FILT NFM). Receiver noise reads higher than before: SSB ~9 dB, NFM ~14 dB, AM ~13 dB, CW 500 Hz ~3 dB.
+- Label: S1..S9 as stock, above S9 in 5 dB steps rounded down (S9+5 .. S9+50). Bar, smoothing and peak hold as stock.
+- S-METER CAL (SETTINGS > CALIBRATION): -30..+30 dB on S-meter, squelch and CAT `15 02`, one value for all bands, kept by the
+  factory reset. The absolute level was never measured. Own block v23 "GOPO": `smeter_cal`, int16 in word 13.
+- Loading an older block moves the squelch thresholds with the noise: NFM +7 steps, SSB +5 (0 = OFF stays).
+- Host test `make test-smeter`. Not yet verified on the radio.

@@ -30,12 +30,12 @@ Working on the radio:
 - Factory reset as stock: hold MODE while switching on, "FACTORY RESET?" YES (F1 / F2) / NO
   (F3 / F4); also SETTINGS > SYSTEM > FACTORY RESET (F4 = YES). Work parameters, bands, call sign,
   CW / scope settings and all own settings go back to defaults; memories, FM channels, TX IQ
-  calibration, FREQ CAL and the UI language stay.
+  calibration, FREQ CAL, S-METER CAL and the UI language stay.
 - Setting editor: CWF CWT CWR QSK KS KM IMB DIS MG TXP; call sign editor (CSN) as stock, the call
   sign is shown on the boot screen (default "G106 OPEN").
 - RX: SSB, CW, AM, NFM. 48 kHz I/Q → DC block → adaptive I/Q balance → 16 kHz SSB phasing demodulator
   (191-tap Hilbert), CW biquad filters, AM envelope, NFM discriminator with de-emphasis and squelch, band-pass filter, dB AGC with look-ahead.
-- 1024-point FFT spectrum scope with zoom and an FFT-based S-meter.
+- 1024-point FFT spectrum scope with zoom and an FFT-based S-meter (power in the actual RX passband).
 - TX: SSB, AM and NFM voice via PTT (front PTT and the rear-connector TTL PTT line), data input for L-D / U-D (digital modes).
 - CW TX as stock: iambic / straight keyer on the key jack (PA6 dot, PA7 dash; KS speed, KM MAN /
   AUTO-L / AUTO-R, IMB mode A / B, CWR dash ratio), sidetone at the CWT pitch, 10 ms keying
@@ -96,6 +96,7 @@ Deliberate differences from stock:
 | AUTO MODE | SETTINGS > SYSTEM, default off: tuning into another band plan segment selects its usual mode (CW, U-D, LSB / USB, AM on broadcast bands, NFM). A mode picked by hand stays until the next segment; BAND-/BAND+ keep the mode stored with the band (a band never tuned gets the plan's mode); memories, CAT and TX are not touched. Digital segments and the FT8 frequencies select U-D, where the microphone is off. Band edges from the SDR++ band plans (Russia, gaps from the UK), ham band segments refined with the IARU Region 1 plan (`src/bandplan.c`) |
 | TX IQ CAL | SETTINGS > CAL (stock: hidden SYSTEM CAL menu, CAT `1D 01`, which also opens it here): carrier null TXI / TXQ as stock, plus TX I/Q amplitude / phase per band (stock keeps this table but never applies it); F2 transmits without modulation (carrier rows) or a 1 kHz tone (AMP / PHASE rows), BAND-/BAND+ = step, F3 = clear, BACK asks "SAVE CHANGES?" (NO restores the old values) |
 | FREQ CAL | reference crystal correction ±50 ppm in 0.01 ppm steps (SETTINGS > CAL; stock has none) |
+| S-meter | power in the passband of the current filter (stock: strongest 47 Hz bin of a fixed range, in L-D / U-D of the whole 48 kHz); over S9 in 5 dB steps (stock shows S9+10 from S9 + 1 dB on). S-METER CAL (SETTINGS > CAL): -30..+30 dB, default 0; the absolute level is not calibrated at the factory or here. Also applies to the squelch and CAT |
 | TX switching | 10 ms relay delay + 10 ms ramps, no band limits |
 | AM TX | own: the same voice processing as SSB (FILT AM, LOW CUT, mic EQ, COMP, limiter), modulation ≤ ~94 %, own carrier level (SETTINGS > TX > AM DRIVE 1..20, default 6): the stock AM (carrier ≈ 50 on this scale) saturates the PA and sounds hoarse; power LOW / MID / HIGH = −8 / −4 / 0 dB. SETTINGS > TX > AM TX TYPE picks the chain: OWN (above, default), G90 (the own AM of the g90-open firmware: 3 kHz elliptic audio low-pass, +8 dB make-up, its compressor when COMP > 0 (up to +15 dB), 1 ms look-ahead limiter, modulation ≤ 94 %, carrier = AM DRIVE) or G106 (stock G106 AM chain 1:1 incl. the stock carrier and power factors); G90 and G106 ignore FILT AM, LOW CUT and mic EQ, no depth setting |
 | CESSB | controlled envelope SSB (after W9GR), LSB / USB voice only, not the data modes: the SSB envelope is clipped to full PEP and filtered back into the channel, so it no longer overshoots (normally by 25–60 %) and drives the PA into splatter; on test signals +1.4 dB (speech-like) to +3 dB (noise) mean power at the same PEP. Level 0..12 dB = extra drive into the envelope clipper: more mean power, more distortion (speech-like test signal: +3.3 dB at 3 dB, +4.6 dB at 6 dB, +6.3 dB at 12 dB). Adds 6 ms delay. SETTINGS > TX, default OFF |

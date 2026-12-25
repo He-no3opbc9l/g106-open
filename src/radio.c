@@ -93,6 +93,7 @@ typedef struct {
                                        "%o" = number, 0 shown as "OFF"/"ВЫКЛ",
                                        "%r" = signed offset from the middle of the range,
                                        "%p" = 0.01 ppm shown as "+1.23ppm",
+                                       "%D" = signed dB / дБ,
                                        "%a" = dB, 0 shown as "AUTO"/"АВТО",
                                        "%c" = 0 shown as "OFF"/"ВЫКЛ", else value - 1 in dB,
                                        "%H" = integer Hz / Гц,
@@ -189,6 +190,9 @@ static const setting_t set_contrast = {0, CONTRAST_MAX, "CONTRAST:", "%r", NULL,
  * would be tuned too high). */
 static const setting_t set_freq_cal = {-FREQ_CAL_MAX, FREQ_CAL_MAX, "FREQ CAL:", "%p", NULL, NULL,
                                        &freq_cal, 2, ST_OWN};
+/* Own: S-METER CAL, dB added to the received level (S-meter, squelch, CAT); applied in spectrum.c. */
+static const setting_t set_smeter_cal = {-SMETER_CAL_MAX, SMETER_CAL_MAX, "S-METER:", "%D", NULL, NULL,
+                                         &smeter_cal, 2, ST_OWN};
 /* Own: CW decoder (cwdec.c), text in place of the VFO B line in CW / CWR; threshold AUTO or
  * 1..20 dB over the noise floor. */
 static const char *const onoff_names[] = {"OFF", "ON"};
@@ -1148,9 +1152,37 @@ static void squelch_poll(bool fresh, uint32_t now)
     audio_set_sql_gate(open);
 }
 
+/* Passband of the receiver for the S-meter: offsets from the LO in Hz, + = higher RF. The lowest
+ * 150 Hz next to the LO stay out in SSB / data (DC, hum). */
+#define METER_LO_MIN 150.0f
+static void meter_band(float *lo, float *hi)
+{
+    static const float cw_half[3] = {94, 125, 250};     /* 50 Hz: the FFT needs +-2 bins for a carrier */
+    int m = cur()->mode, fg = filt_group(m);
+    if (fg < 0) {
+        float c = m == MODE_CW ? stock_settings.cw_tone : -stock_settings.cw_tone;
+        *lo = c - cw_half[stock_settings.cw_filter];
+        *hi = c + cw_half[stock_settings.cw_filter];
+        return;
+    }
+    float h = filt_hi[fg] * 100.0f;
+    if (m == MODE_AM || m == MODE_NFM) {
+        if (m == MODE_NFM)
+            h += nfm_dev_hz[nfm_dev];                   /* Carson */
+        *lo = -100 - h;                                 /* the LO is 100 Hz above the carrier */
+        *hi = -100 + h;
+        return;
+    }
+    float l = low_cut_hz > METER_LO_MIN ? low_cut_hz : METER_LO_MIN;
+    bool lsb = m == MODE_LSB || m == MODE_LD;
+    *lo = lsb ? -h : l;
+    *hi = lsb ? -l : h;
+}
+
 /* Stock S-meter 0x0802f848: dBm (FFT based, see spectrum.c) clamped to -121..-21, smoothed
  * (attack 0.5, decay 0.05) to a 0..100 level; S0 = -121 dBm, 6 dB per S unit, S9 = 48;
- * bar x 25.., peak held 50 frames; the scale text follows the held peak. */
+ * bar x 25.., peak held 50 frames; the scale text follows the held peak. Own: dB over S9 in 5 dB
+ * steps, rounded down (stock writes S9+10 from S9 + 1 dB on). */
 static void draw_smeter_at(int y0)
 {
     float dbm = spectrum_dbm();
@@ -1187,11 +1219,10 @@ static void draw_smeter_at(int y0)
     char t[8];
     if (shown < 1)
         snprintf(t, sizeof t, "   S0");
-    else if (shown > 48)
-        snprintf(t, sizeof t, "S9+%d", shown < 59 ? 10 : shown < 69 ? 20 : shown < 79 ? 30 :
-                                       shown < 89 ? 40 : shown < 99 ? 50 : 60);
+    else if (shown < 53)
+        snprintf(t, sizeof t, "   S%d", shown < 48 ? shown / 6 + 1 : 9);
     else
-        snprintf(t, sizeof t, "   S%d", shown / 6 + 1);
+        snprintf(t, sizeof t, shown < 58 ? " S9+%d" : "S9+%d", (shown - 48) / 5 * 5);
     lcd_text_f(&font6, 4, y0, t, false);
 }
 
@@ -1538,6 +1569,8 @@ static void setting_text(const setting_t *s, int val, char *v, size_t n)
         snprintf(v, n, "%+d", val - (s->min + s->max) / 2);
     else if (!strcmp(s->fmt, "%p"))
         snprintf(v, n, "%c%d.%02dppm", val < 0 ? '-' : '+', abs(val) / 100, abs(val) % 100);
+    else if (!strcmp(s->fmt, "%D"))
+        snprintf(v, n, "%+d %s", val, TR("dB", "дБ"));
     else if (!strcmp(s->fmt, "%a"))
         val ? snprintf(v, n, "%d %s", val, TR("dB", "дБ")) : snprintf(v, n, "%s", TR("AUTO", "АВТО"));
     else if (!strcmp(s->fmt, "%c"))
@@ -2045,6 +2078,7 @@ static const mcat_t cat_sys = MCAT("SYSTEM", "СИСТЕМА", mi_sys);
 static const mitem_t mi_cal[] = {
     {L("TX IQ CAL", "КАЛ. TX IQ"), MI_TXCAL, NULL},
     {L("FREQ CAL", "ЧАСТОТА"), MI_SET, &set_freq_cal},
+    {L("S-METER CAL", "S-МЕТР"), MI_SET, &set_smeter_cal},
 };
 static const mcat_t cat_cal = MCAT("CALIBRATION", "КАЛИБРОВКА", mi_cal);
 
@@ -3609,7 +3643,9 @@ void radio_poll(void)
         return;
     }
 
-    bool fresh = spectrum_poll(cur()->mode, disp_mode, cur()->flags & 1, scope_zoom / 10.0f, txing);
+    float mlo, mhi;
+    meter_band(&mlo, &mhi);
+    bool fresh = spectrum_poll(cur()->mode, disp_mode, cur()->flags & 1, scope_zoom / 10.0f, txing, mlo, mhi);
     squelch_poll(fresh, now);
     cwdec_poll(now);
     if (dirty || (fresh && now - last_draw >= 40) || now - last_draw >= 200) {

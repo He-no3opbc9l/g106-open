@@ -158,7 +158,8 @@ int settings_save_param2(void)
 #define OWN_MAGICJ  0x4A504F47u     /* "GOPJ": v19, 64 bytes, CRC over 15 words (+ CESSB in word 11) */
 #define OWN_MAGICK  0x4B504F47u     /* "GOPK": v20, 64 bytes, CRC over 15 words (+ BAND PUSH, TUNE PUSH in word 11) */
 #define OWN_MAGICL  0x4C504F47u     /* "GOPL": v21, 64 bytes, CRC over 15 words (+ band plan region in word 12) */
-#define OWN_MAGICM  0x4D504F47u     /* "GOPM": v22, 64 bytes, CRC over 15 words (+ beacon in word 12); next: not "GOPN" (v1) */
+#define OWN_MAGICM  0x4D504F47u     /* "GOPM": v22, 64 bytes, CRC over 15 words (+ beacon in word 12) */
+#define OWN_MAGICO  0x4F504F47u     /* "GOPO": v23, 64 bytes, CRC over 15 words (+ S-METER CAL in word 13); "GOPN" = v1 */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
@@ -197,7 +198,9 @@ typedef struct {
     uint8_t band_region;        /* v21: band plan region 0..2 = 1..3 (v12..v20: 0) */
     uint8_t beacon_msg;         /* v22: beacon message 0..5 */
     uint16_t beacon_pause;      /* v22: beacon pause, s */
-    uint32_t rsv[2];            /* free for later versions, 0 */
+    int16_t smeter_cal;         /* v23: S-meter correction, dB (v12..v22: 0) */
+    uint8_t pad23[2];
+    uint32_t rsv;               /* free for later versions, 0 */
     uint32_t crc;               /* v12+: word 15 */
 } own_block_t;
 _Static_assert(sizeof(own_block_t) == 64, "own block = two EEPROM pages");
@@ -217,6 +220,7 @@ uint8_t sql_on;
 uint8_t lcd_contrast_lvl;
 uint8_t am_drive;
 int16_t freq_cal;
+int16_t smeter_cal;
 int16_t low_cut_hz;
 uint8_t cw_dec;
 uint8_t cw_dec_level;
@@ -322,12 +326,13 @@ static void own_defaults(void)
     comp_level = 0;
     mic_gain = 20;
     agc_mode = AGC_HARD;
-    nfm_sql = 9;
+    nfm_sql = NFM_SQL_DEFAULT;
     ssb_sql = 0;
     sql_on = 1;
     lcd_contrast_lvl = CONTRAST_STOCK;
     am_drive = AM_DRIVE_DEFAULT;
     freq_cal = 0;
+    smeter_cal = 0;
     low_cut_hz = LOW_CUT_MIN;
     cw_dec = 0;
     cw_dec_level = 0;
@@ -352,13 +357,13 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICM, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICO, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
                        nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev_code[nfm_dev],
                        band_label, auto_mode, step_dot, cessb_level, band_push, tune_push,
-                       band_region, beacon_msg, (uint16_t)beacon_pause, {0}, 0};
+                       band_region, beacon_msg, (uint16_t)beacon_pause, smeter_cal, {0, 0}, 0, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
 }
@@ -515,7 +520,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v22 = own.magic == OWN_MAGICM && crc_words(&own, 15) == ow[15];
+        bool v23 = own.magic == OWN_MAGICO && crc_words(&own, 15) == ow[15];
+        bool v22 = v23 || (own.magic == OWN_MAGICM && crc_words(&own, 15) == ow[15]);
         bool v21 = v22 || (own.magic == OWN_MAGICL && crc_words(&own, 15) == ow[15]);
         bool v20 = v21 || (own.magic == OWN_MAGICK && crc_words(&own, 15) == ow[15]);
         bool v19 = v20 || (own.magic == OWN_MAGICJ && crc_words(&own, 15) == ow[15]);
@@ -550,7 +556,7 @@ int settings_load(void)
             agc_mode = own.agc <= AGC_HARD ? own.agc : AGC_HARD;
         }
         if (v4)
-            nfm_sql = own.nfm_sql <= 30 ? own.nfm_sql : 9;
+            nfm_sql = own.nfm_sql <= 30 ? own.nfm_sql : NFM_SQL_DEFAULT;
         if (v5) {
             static const uint8_t max[3] = {60, 60, 30};
             for (int k = 0; k < 3; k++)
@@ -609,6 +615,14 @@ int settings_load(void)
             beacon_msg = own.beacon_msg < MSG_COUNT ? own.beacon_msg : 0;
             beacon_pause = own.beacon_pause >= BEACON_PAUSE_MIN && own.beacon_pause <= BEACON_PAUSE_MAX ? own.beacon_pause : 30;
         }
+        /* The S-meter shows the power in the whole passband since v23: receiver noise reads ~14 dB
+         * (NFM) / ~9 dB (SSB) higher than the strongest bin did. Move older thresholds along. */
+        if (v4 && !v23 && nfm_sql)
+            nfm_sql = nfm_sql + 7 > 30 ? 30 : nfm_sql + 7;
+        if (v11 && !v23 && ssb_sql)
+            ssb_sql = ssb_sql + 5 > 30 ? 30 : ssb_sql + 5;
+        if (v23)
+            smeter_cal = own.smeter_cal >= -SMETER_CAL_MAX && own.smeter_cal <= SMETER_CAL_MAX ? own.smeter_cal : 0;
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;
@@ -622,7 +636,7 @@ int settings_load(void)
 
 /* Stock FACTORY RESET (boot 0x0803458c, MODE held at power-on): work params, param2, band slots,
  * call sign and the CW / scope settings back to defaults; memories, FM channels and the TX IQ
- * calibration stay (own: the CW messages too). Own: the own block and the soft keys too, except FREQ CAL (calibration) and the UI language.
+ * calibration stay (own: the CW messages too). Own: the own block and the soft keys too, except FREQ CAL, S-METER CAL and the UI language.
  * Call after settings_load(). Returns <0 if a block could not be written. */
 int settings_factory_reset(void)
 {
@@ -631,10 +645,11 @@ int settings_factory_reset(void)
     param2.mic_gain = 20;
     memcpy(band_slots, slot_defaults, sizeof band_slots);
     stock_settings_defaults();
-    int16_t cal = freq_cal;
+    int16_t cal = freq_cal, scal = smeter_cal;
     uint8_t lang = ui_lang;
     own_defaults();
     freq_cal = cal;
+    smeter_cal = scal;
     ui_lang = lang;
 
     int rc = 0;

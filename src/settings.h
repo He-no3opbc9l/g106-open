@@ -106,6 +106,7 @@ extern uint8_t rx_eq[3];                /* own setting (v13): RX EQ low/mid/high
 extern uint8_t comp_level;              /* own setting: speech compressor 0 (off)..10 */
 extern uint8_t mic_gain;                /* own setting: MICPGA 0..60 (0.5 dB), stock MG <= 30 */
 extern uint8_t agc_mode;                /* own setting: AGC_OFF..AGC_HARD (audio.h) */
+#define NFM_SQL_DEFAULT 16
 extern uint8_t nfm_sql;                 /* own setting: NFM squelch 0 (open)..30, 2 dB steps on the S-meter */
 extern uint8_t ssb_sql;                 /* own setting (v11): SSB squelch 0 (open)..30, same scale */
 extern uint8_t sql_on;                  /* own setting (v11): squelch master switch 0 off / 1 on */
@@ -116,6 +117,9 @@ extern uint8_t lcd_contrast_lvl;
 /* Own setting FREQ CAL: VersaClock reference crystal error in 0.01 ppm (+-50 ppm). */
 #define FREQ_CAL_MAX 5000
 extern int16_t freq_cal;
+/* Own setting S-METER CAL: dB added to the RX level (S-meter, squelch, CAT) (own block v23). */
+#define SMETER_CAL_MAX 30
+extern int16_t smeter_cal;
 /* Own setting LOW CUT: common high-pass, 50..400 Hz (own block v9; at first 10..400). */
 #define LOW_CUT_MIN 50
 #define LOW_CUT_MAX 400

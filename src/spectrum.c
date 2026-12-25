@@ -17,6 +17,9 @@ static float ref_db = -100.0f;          /* stock 0x10000098 */
 static float dbm = -140.0f;
 static uint32_t nan_frames;
 
+#define BIN_HZ   (48000.0f / N)
+#define HANN_ENBW 1.5f                  /* sum of the squared bins of a carrier / its squared peak bin */
+
 /* stock scope constants (CCM 0x10000090 / 94 / a0, 0x10000014 per display mode) */
 #define REF_RISE   0.025f
 #define REF_FALL   0.065f
@@ -57,9 +60,9 @@ static void fft(float *x)
             }
 }
 
-/* Passband bins of each mode for the S-meter (stock 0x0802d404); L-D / U-D use the whole span.
- * CW / CWR exclude DC/hum bins 512..514 (stock 512..529 / 495..512) and cover 500..1000 Hz tones. */
-static void passband(int mode, int *lo, int *hi)
+/* TX only (level of the generated I/Q): bins of each mode as stock 0x0802d404; L-D / U-D use the
+ * whole span, CW / CWR without bins 512..514 (stock 512..529 / 495..512). RX: see spectrum_poll(). */
+static void tx_passband(int mode, int *lo, int *hi)
 {
     static const int16_t pb[MODE_COUNT][2] = {
         {454, 506}, {0, 1023}, {518, 570}, {0, 1023}, {515, 535}, {489, 509}, {384, 639}, {448, 575},
@@ -79,7 +82,7 @@ static float range_sum(float a, float b)
     return cb - ca;
 }
 
-bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx)
+bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx, float lo_hz, float hi_hz)
 {
     if (!audio_spectrum_ready())
         return false;
@@ -117,14 +120,26 @@ bool spectrum_poll(int mode, int disp_mode, bool preamp, float zoom, bool tx)
         spec[N / 2] = 0.5f * (spec[N / 2 - 1] + spec[N / 2 + 1]);
     audio_spectrum_capture(frame, N);           /* re-arm while we draw */
 
-    int lo, hi;
-    passband(mode, &lo, &hi);
-    float mx = 0;
-    for (int k = lo; k <= hi; k++)
-        if (spec[k] > mx)
-            mx = spec[k];
-    /* stock: -15 dB in RX, -60 dB in TX (the TX spectrum is the generated I/Q) */
-    dbm = 20.0f * log10f(mx / 2048.0f + 1e-12f) + 16.0f - (tx ? 60.0f : 15.0f) - (preamp ? 12.0f : 0.0f);
+    if (tx) {
+        /* stock: strongest bin, -60 dB in TX (the TX spectrum is the generated I/Q) */
+        int lo, hi;
+        float mx = 0;
+        tx_passband(mode, &lo, &hi);
+        for (int k = lo; k <= hi; k++)
+            if (spec[k] > mx)
+                mx = spec[k];
+        dbm = 20.0f * log10f(mx / 2048.0f + 1e-12f) + 16.0f - 60.0f - (preamp ? 12.0f : 0.0f);
+    } else {
+        /* Own: total power inside the receiver's passband (stock: strongest bin of a fixed range,
+         * which reads noise and speech too low). Divided by the window's noise bandwidth a carrier
+         * reads as with the stock formula and its constants (+16 - 15 dB, 12 dB preamp). */
+        int lo = N / 2 + (int)ceilf(lo_hz / BIN_HZ), hi = N / 2 + (int)floorf(hi_hz / BIN_HZ);
+        float p = 0;
+        for (int k = lo < 0 ? 0 : lo; k <= hi && k < N; k++)
+            p += spec[k] * spec[k];
+        dbm = 10.0f * log10f(p / (HANN_ENBW * 2048.0f * 2048.0f) + 1e-24f) + 16.0f - 15.0f -
+              (preamp ? 12.0f : 0.0f) + smeter_cal;
+    }
 
     /* Own zoom around the centre: each column covers 8 / zoom bins; the sum is normalised back
      * to 8 bins so levels do not change with zoom (zoom 1 = stock). */

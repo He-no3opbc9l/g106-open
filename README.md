@@ -43,7 +43,7 @@ Working on the radio:
   stock: after power-up the key works right away, switching QSK off with the soft key makes it transmit only
   while PTT is held; without PTT the key gives the sidetone only, for practice). Not tested with a real key yet.
   PTT / CAT PTT in CW / CWR only switch to TX (as stock); the carrier comes from the key.
-- Split (SPL, page 4): RX on the current VFO, TX on the other one (frequency only), SPL icon, the
+- Split (SPL soft key): RX on the current VFO, TX on the other one (frequency only), SPL icon, the
   TX VFO is shown on the main line while transmitting; CAT 0F. No TX in split + memory mode, as stock.
 - WFM broadcast receiver (built-in FM chip): seek and channels.
 - CW decoder (own, stock has none; SETTINGS > CW > DECODER, default off): in CW / CWR the received
@@ -56,7 +56,7 @@ Working on the radio:
   the decoder bandwidth) or 1..20 dB over the noise floor for weak signals (too low a level
   decodes the noise). The decoder pauses while transmitting.
 - Noise reduction (own, stock has none; SETTINGS > RX > NOISE REDUCER / NR LEVEL, default off;
-  FILT long press on soft-key page 6 switches it on / off): spectral noise reduction of the
+  FILT long press on the soft keys switches it on / off): spectral noise reduction of the
   received audio in SSB, CW, AM and NFM (not in the data modes L-D / U-D). The noise spectrum is
   learnt continuously, no setup; a Wiener-type gain with decision-directed SNR keeps the residual
   noise natural (no "musical" warbling). NR LEVEL 1..10 = noise attenuation 6..24 dB (default 5,
@@ -73,19 +73,21 @@ Deliberate differences from stock:
 | VOLUME push long | hold 1 s opens the SETTINGS menu (short press = PB0 toggle as stock) |
 | TUNE push | step digit cursor (stock: opens the soft-key panel, which the F1..F4 keys open anyway): push = one place to the right (smaller step), wraps, hold 0.5 s = RIT on / off; only the Hz and kHz digits (1 Hz .. 100 kHz) and the dot between them, never MHz (BAND-/BAND+ long still reaches them) |
 | RIT | receive offset ±9.99 kHz in 10 Hz steps, TX stays on the dial frequency: hold TUNE 0.5 s to switch it on, the dial then turns the offset (shown on the second line, `RIT+0.12` = kHz), a short push zeroes it, holding again switches it off. Changing band, mode, VFO or memory channel, or a frequency change by CAT, also switches it off; it is not stored. The CAT RIT command (`21`) does not control it |
+| XIT | the same offset for the transmitter (XIT soft key); RIT and XIT share one offset and can be on together (`R/X+0.12`), holding TUNE switches both off |
+| Soft keys | own set of up to 6 pages x 4 keys for phone, CW and data modes, any function on any key: SETTINGS > SYSTEM > SOFT KEYS (dial = key, TUNE push = assign, F2 = next set, F3 = defaults). Empty pages are skipped. By default VER, CSN, BP, BSM, KM, IMB and CWR are only in the SETTINGS menu |
 | REGION | SETTINGS > SYSTEM: IARU region 1 / 2 / 3 of the band plan used by BAND LABEL and AUTO MODE (160 / 80 / 60 / 40 m, part of 10 m and the broadcast bands differ), default 1. It does not limit transmission |
 | TUNE PUSH | SETTINGS > SYSTEM: what the short TUNE push does, CURSOR (default) or RIT; holding does the other one |
 | BAND PUSH | SETTINGS > SYSTEM: what the short BAND-/BAND+ press does, BAND (default, as stock) or CURSOR (step cursor left / right); holding 1 s does the other one |
 | 0.5 kHz step | step cursor on the dot between kHz and Hz (between the 100 Hz and 1 kHz digits, TUNE push or BAND-/BAND+ long) = 500 Hz per detent; remembered per mode group like the other steps (stock firmware sees 100 Hz there) |
-| FILT | RX/TX audio filter, own width per mode group: SSB, DATA (L-D/U-D), AM 2.0–6.0 kHz, NFM 2.0–3.0 kHz; low cut 20 Hz (NFM 300 Hz); in CW it opens CWF (soft-key page 6) |
+| FILT | RX/TX audio filter, own width per mode group: SSB, DATA (L-D/U-D), AM 2.0–6.0 kHz, NFM 2.0–3.0 kHz; low cut 20 Hz (NFM 300 Hz); in CW it opens CWF (FILT soft key) |
 | LOW CUT | common low cut (high-pass, 4th order) 50–400 Hz for all modes, RX and TX (default 50 Hz; NFM keeps its fixed 300 Hz cut below it) (SETTINGS > RX) |
 | RX EQ | 3-band receive equaliser (300 Hz, 1.2 kHz, 2.5 kHz, −12..+12 dB) in SETTINGS > RX; bypassed in data modes (L-D/U-D) |
 | CW filter | 191-tap FIR around the CW tone (>75 dB stopband rejection for 250 / 500 Hz, plus 2 biquads for 50 Hz) |
-| SCOPE ZOOM | spectrum zoom 1.0–3.0× (page 6, ZOOM soft key; also SETTINGS menu); BIG SCOPE also shows the S-meter |
+| SCOPE ZOOM | spectrum zoom 1.0–3.0× (ZOOM soft key; also SETTINGS menu); BIG SCOPE also shows the S-meter |
 | AGC | OFF / SOFT / MED / HARD (HARD = stock, OFF = fixed gain) (SETTINGS menu) |
 | MIC GAIN | 0..60 = 0..+30 dB in 0.5 dB steps (stock: 0..30) |
 | Mic EQ, COMP | 3-band mic equaliser and compressor (SETTINGS menu) for SSB, AM and NFM; data modes bypass them |
-| SETTINGS | G90-style vertical menu (SETT / МЕНЮ soft key, page 6, or VOLUME push 1 s): category list RECEIVE / TRANSMIT / CW / DISPLAY / SYSTEM / CALIBRATION -> item list -> submenus, English / Russian UI language (SYSTEM > LANGUAGE); 5 rows with a `font8` footer, 2-option items toggle in place, numeric items open a bar editor, multi-option items open a list; TUNE push = open/OK, hold 0.5 s (or F1) = back; PTT works inside it for live mic/TX adjustments |
+| SETTINGS | G90-style vertical menu (SETT / МЕНЮ soft key or VOLUME push 1 s): category list RECEIVE / TRANSMIT / CW / DISPLAY / SYSTEM / CALIBRATION -> item list -> submenus, English / Russian UI language (SYSTEM > LANGUAGE); 5 rows with a `font8` footer, 2-option items toggle in place, numeric items open a bar editor, multi-option items open a list; TUNE push = open/OK, hold 0.5 s (or F1) = back; PTT works inside it for live mic/TX adjustments |
 | VER | own screen: firmware version, build date, uptime, DSP load, EEPROM / I2C state |
 | CONTRAST | LCD contrast (SETTINGS menu) |
 | BAND LABEL | small label of the band the dial is in (40m, BC 49m, BC MW, AIR, SEA, CB), in the top right corner (left of the QSK / SPL icons if they are on; right end of the VFO B line if the top bar is full); SETTINGS > DISPLAY, default off |
@@ -97,7 +99,7 @@ Deliberate differences from stock:
 | CESSB | controlled envelope SSB (after W9GR), LSB / USB voice only, not the data modes: the SSB envelope is clipped to full PEP and filtered back into the channel, so it no longer overshoots (normally by 25–60 %) and drives the PA into splatter; on test signals +1.4 dB (speech-like) to +3 dB (noise) mean power at the same PEP. Level 0..12 dB = extra drive into the envelope clipper: more mean power, more distortion (speech-like test signal: +3.3 dB at 3 dB, +4.6 dB at 6 dB, +6.3 dB at 12 dB). Adds 6 ms delay. SETTINGS > TX, default OFF |
 | NFM TX | speech compressor always on (≥ +20 dB), soft clipper, low-pass at FILT NFM, then pre-emphasis without a limiter behind it (as in the x6200_bb_fw firmware: the highs may exceed the nominal deviation); FM generated at 48 kHz. SETTINGS > TX > NFM DEV: 2.5 (default), 3.5, 4 or 5 kHz (29.6 MHz FM, wide receivers; peaks reach ~8.6 kHz on the highs, narrower receivers may cut out); RX scales with it |
 | NFM | enabled in the MODE cycle (stock lists it but disables it): ±2.5 / 3.5 / 4 / 5 kHz deviation (NFM DEV), 6 dB/oct pre-/de-emphasis |
-| Squelch | NFM and SSB (LSB/USB; not the data modes), own level per mode OFF / 1..30 by the S-meter level (2 dB per step), threshold shown as an arrow over the S-meter; SQL soft key (page 6) = level of the current mode, SQL long = squelch on/off; also SETTINGS > RX (SQUELCH, NFM SQUELCH, SSB SQUELCH). Hang time NFM 150 ms, SSB 500 ms |
+| Squelch | NFM and SSB (LSB/USB; not the data modes), own level per mode OFF / 1..30 by the S-meter level (2 dB per step), threshold shown as an arrow over the S-meter; SQL soft key = level of the current mode, SQL long = squelch on/off; also SETTINGS > RX (SQUELCH, NFM SQUELCH, SSB SQUELCH). Hang time NFM 150 ms, SSB 500 ms |
 | Start-up / LO | codec (TLV320) and VersaClock registers are read back after init and the init is repeated on a mismatch (up to 3 attempts); the LO divider is written in one burst (integer + fraction) and read back on every frequency change. Stock writes them blindly, in two transactions |
 
 Not done yet (stock parity): power/SWR metering, factory reset.

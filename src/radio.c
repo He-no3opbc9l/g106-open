@@ -13,8 +13,10 @@
  *   BAND-/BAND+ short: band slot (memory mode: channel) down/up   long: step digit left/right
  *              (own: SETTINGS > SYSTEM > BAND PUSH swaps short and long)
  *   BAND- + BAND+: lock      volume push: PB0 toggle (stock), long 1 s: SETTINGS menu (own)
- *   F1..F4: soft keys of the current page; the first press only opens the panel (stock);
- *           page 6 (own): FILT = RX/TX audio filter of the current mode (SSB, DATA, AM 2.0..6.0 kHz,
+ *   F1..F4: soft keys of the current page; the first press only opens the panel (stock). Own: a set
+ *           of up to 6 pages per mode group (phone / CW / data), assigned in SETTINGS > SYSTEM >
+ *           SOFT KEYS; empty pages are skipped. Special ones:
+ *                         FILT = RX/TX audio filter of the current mode (SSB, DATA, AM 2.0..6.0 kHz,
  *                         NFM 2.0..3.0 kHz; CW opens CWF),
  *                         ZOOM = scope zoom 1.0x..3.0x (AGC speed: SETTINGS > RX),
  *                         SQL = squelch level of the current mode (NFM, else SSB) OFF / 1..30
@@ -70,7 +72,7 @@ static void draw_caption(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, t)) / 2, 49 + (15 - font8.height) / 2, t, false);
 }
 
-typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG } ui_state_t;
+typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS } ui_state_t;
 
 /* Bilingual string pair (EN / RU). */
 typedef struct { const char *s[LANG_COUNT]; } lstr_t;
@@ -229,15 +231,42 @@ static const char *const mode_names[MODE_COUNT] = {"LSB", "L-D", "USB", "U-D", "
 /* Stock mode table 0x08038a54 disables CWR and NFM for the MODE key; NFM is ours. */
 static const bool mode_enabled[MODE_COUNT] = {1, 1, 1, 1, 1, 0, 1, 1};
 
-/* Soft keys (stock table 0x08038c44): labels per page; actions in softkey(). */
-#define NUM_PAGES 6                     /* stock has 5; page 6 is ours */
-static const char *const softkey_labels[NUM_PAGES][4] = {
-    {"V/M", "A/B", "MW", "MC"},
-    {"CWF", "CWT", "CWR", "QSK"},
-    {"KS", "KM", "IMB", "CSN"},
-    {"SPL", "DIS", "BP", "VER"},
-    {"WFM", "BSM", "MG", "TXP"},
-    {"FILT", "ZOOM", "SQL", "SETT"},
+/* Soft-key functions (FN_* in settings.h): label (stock table 0x08038c44 and own) and full name. */
+#define NUM_PAGES KEY_PAGES             /* stock has 5 */
+static const struct { const char *label; lstr_t name; } key_fns[FN_COUNT] = {
+    [FN_NONE] = {"----", L("EMPTY", "ПУСТО")},
+    [FN_VM] = {"V/M", L("VFO / MEMORY", "VFO / ПАМЯТЬ")},
+    [FN_AB] = {"A/B", L("VFO A / B", "VFO A / B")},
+    [FN_MW] = {"MW", L("MEMORY WRITE", "ЗАПИСЬ")},
+    [FN_MC] = {"MC", L("MEMORY CLEAR", "СТИРАНИЕ")},
+    [FN_CWF] = {"CWF", L("CW FILTER", "ФИЛЬТР CW")},
+    [FN_CWT] = {"CWT", L("CW TONE", "ТОН CW")},
+    [FN_CWR] = {"CWR", L("DOT:DASH", "ТЧК:ТИРЕ")},
+    [FN_QSK] = {"QSK", L("QSK", "QSK")},
+    [FN_KS] = {"KS", L("KEY SPEED", "СКОРОСТЬ")},
+    [FN_KM] = {"KM", L("KEY MODE", "РЕЖ. КЛЮЧА")},
+    [FN_IMB] = {"IMB", L("IAMBIC", "ЯМБИК")},
+    [FN_CSN] = {"CSN", L("CALL SIGN", "ПОЗЫВНОЙ")},
+    [FN_SPL] = {"SPL", L("SPLIT", "СПЛИТ")},
+    [FN_DIS] = {"DIS", L("SCOPE", "СПЕКТР")},
+    [FN_BP] = {"BP", L("KEY BEEP", "ЗВУК КНОП.")},
+    [FN_VER] = {"VER", L("VERSION", "ПРОШИВКА")},
+    [FN_WFM] = {"WFM", L("FM RADIO", "FM РАДИО")},
+    [FN_BSM] = {"BSM", L("BANDS", "ДИАПАЗОНЫ")},
+    [FN_MG] = {"MG", L("MIC GAIN", "УСИЛ. МИК")},
+    [FN_TXP] = {"TXP", L("TX POWER", "МОЩНОСТЬ")},
+    [FN_FILT] = {"FILT", L("FILTER", "ФИЛЬТР")},
+    [FN_ZOOM] = {"ZOOM", L("SCOPE ZOOM", "МАСШТАБ")},
+    [FN_SQL] = {"SQL", L("SQUELCH", "ШУМОДАВ")},
+    [FN_SETT] = {"SETT", L("SETTINGS", "НАСТРОЙКИ")},
+    [FN_RIT] = {"RIT", L("RIT", "RIT")},
+    [FN_XIT] = {"XIT", L("XIT", "XIT")},
+    [FN_NR] = {"NR", L("NOISE RED.", "ШУМОПОД.")},
+    [FN_AGC] = {"AGC", L("AGC", "АРУ")},
+    [FN_COMP] = {"COMP", L("COMPRESSOR", "КОМПРЕССОР")},
+    [FN_CESSB] = {"CESS", L("CESSB", "CESSB")},
+    [FN_LCUT] = {"LCUT", L("LOW CUT", "НИЗК. СРЕЗ")},
+    [FN_DEC] = {"DEC", L("CW DECODER", "ДЕКОДЕР")},
 };
 
 static bool dirty = true;
@@ -263,6 +292,33 @@ static bool memory_mode(void)
 static vfo_t *cur(void)
 {
     return memory_mode() ? &mem_work : &wp.vfo[wp.cur_vfo];
+}
+
+/* Soft-key set of a mode. */
+static int keyset_of(int mode)
+{
+    return mode == MODE_CW || mode == MODE_CWR ? KEYSET_CW
+         : mode == MODE_LD || mode == MODE_UD ? KEYSET_DATA : KEYSET_PHONE;
+}
+
+static bool page_used(int page)
+{
+    for (int k = 0; k < 4; k++)
+        if (soft_keys[keyset_of(cur()->mode)][page * 4 + k] != FN_NONE)
+            return true;
+    return false;
+}
+
+/* The soft-key page in direction d from wp.page that has keys (d = 0: wp.page itself if it has). */
+static int key_page(int d)
+{
+    int p = wp.page;
+    for (int i = 0; i < NUM_PAGES; i++) {
+        if ((i || !d) && page_used(p))
+            return p;
+        p = (p + (d < 0 ? NUM_PAGES - 1 : 1)) % NUM_PAGES;
+    }
+    return wp.page;
 }
 
 static int mode_class(int mode)
@@ -340,51 +396,64 @@ static void apply_pb0(void)
     GPIOB->MODER = (GPIOB->MODER & ~3u) | 1u;
 }
 
-/* Own RIT: receive offset from the dial frequency, TX stays on the dial. While it is on the tune
- * encoder turns the offset; switching it off zeroes it, and it is never stored. It belongs to the
- * VFO / memory channel, frequency and mode it was switched on with: apply_freq() drops it as soon as
- * any of them changes (band, mode, A/B, V/M, CAT). */
-#define RIT_MAX  9990
-#define RIT_STEP 10
-static bool rit_on;
-static int32_t rit_hz;                       /* 0 while RIT is off */
-static const vfo_t *rit_vfo;
-static vfo_t rit_ref;
-static int rit_ch;
-
-static void rit_off(void)
-{
-    rit_on = false;
-    rit_hz = 0;
-}
-
-static void rit_toggle(void)
-{
-    bool on = !rit_on;
-    rit_off();
-    rit_on = on;
-    rit_vfo = cur();
-    rit_ref = *cur();
-    rit_ch = wp.mem_ch;
-}
-
-static void rit_check(void)
-{
-    if (rit_on && (rit_vfo != cur() || rit_ref.freq != cur()->freq || rit_ref.mode != cur()->mode ||
-                   (memory_mode() && rit_ch != wp.mem_ch)))
-        rit_off();
-}
-
 /* LO offset per mode in RX, as stock radio_trx_task: CW -tone, CWR +tone, AM +100 Hz;
  * NFM (own) +100 Hz too, so an unmodulated carrier is not taken out by the DC block. */
 static bool txing;
 static bool ext_ptt;            /* PC4 (rear connector PTT line, active low), debounced; see radio_poll */
 
+/* Own RIT / XIT: one offset for the receiver (RIT), the transmitter (XIT) or both; the dial frequency
+ * stays. While one of them is on the tune encoder turns the offset; switching both off zeroes it, and
+ * it is never stored. It belongs to the VFO / memory channel, frequency and mode it was switched on
+ * with: apply_freq() drops it as soon as any of them changes (band, mode, A/B, V/M, CAT). */
+#define RIT_MAX  9990
+#define RIT_STEP 10
+static bool rit_on, xit_on;
+static int32_t rit_hz;                       /* 0 while both are off */
+static const vfo_t *rit_vfo;
+static vfo_t rit_ref;
+static int rit_ch;
+
+static bool offset_on(void)
+{
+    return rit_on || xit_on;
+}
+
+static void offset_off(void)
+{
+    rit_on = xit_on = false;
+    rit_hz = 0;
+}
+
+static void offset_toggle(bool *which)
+{
+    if (!offset_on()) {
+        rit_vfo = cur();
+        rit_ref = *cur();
+        rit_ch = wp.mem_ch;
+    }
+    *which = !*which;
+    if (!offset_on())
+        rit_hz = 0;
+}
+
+static void offset_check(void)
+{
+    if (offset_on() && (rit_vfo != cur() || rit_ref.freq != cur()->freq || rit_ref.mode != cur()->mode ||
+                        (memory_mode() && rit_ch != wp.mem_ch)))
+        offset_off();
+}
+
+static int32_t rx_offset(void)
+{
+    return rit_on ? rit_hz : 0;
+}
+
 /* Split (stock flags bit2): RX on the current VFO, TX on the other one (frequency only; the mode
  * stays the current VFO's). Not in memory mode: stock refuses TX there (error beep). */
 static uint32_t tx_freq(void)
 {
-    return (wp.flags & WP_FLAG_SPLIT) && !memory_mode() ? wp.vfo[!wp.cur_vfo].freq : cur()->freq;
+    return ((wp.flags & WP_FLAG_SPLIT) && !memory_mode() ? wp.vfo[!wp.cur_vfo].freq : cur()->freq) +
+           (xit_on ? rit_hz : 0);
 }
 
 static int32_t lo_offset(void)
@@ -392,16 +461,17 @@ static int32_t lo_offset(void)
     if (txing)
         return 0;                       /* TX: carrier exactly on the dial frequency */
     switch (cur()->mode) {
-    case MODE_CW: return rit_hz - stock_settings.cw_tone;
-    case MODE_CWR: return rit_hz + stock_settings.cw_tone;
+    case MODE_CW: return rx_offset() - stock_settings.cw_tone;
+    case MODE_CWR: return rx_offset() + stock_settings.cw_tone;
     case MODE_AM:
-    case MODE_NFM: return rit_hz + 100;
-    default: return rit_hz;
+    case MODE_NFM: return rx_offset() + 100;
+    default: return rx_offset();
     }
 }
 
 static void apply_freq(void);
 static void fm_enter(void);
+static void draw_list_title(const char *text, int pos, int n);
 static void toggle_vm(void);
 
 /* FILT group of a mode, -1 for CW / CWR (they use CWF; the band-pass is not in their chain). */
@@ -494,7 +564,7 @@ static void apply_txiq(void)
 
 static void apply_freq(void)
 {
-    rit_check();
+    offset_check();
     apply_txiq();
     rf_set_freq_lo(txing ? tx_freq() : cur()->freq, lo_offset());
     if (!memory_mode())
@@ -842,7 +912,7 @@ static void apply_keyer(void);
 /* Everything that follows the stored settings (boot, factory reset from SETTINGS). */
 static void apply_settings(void)
 {
-    rit_off();
+    offset_off();
     if (memory_mode()) {
         int ch = memory_find(wp.mem_ch, 0);
         if (ch < 0)
@@ -1130,8 +1200,8 @@ static void draw_scope(int bottom, int height)
 {
     static uint32_t marker_freq;
     static int marker_left;
-    if (cur()->freq + rit_hz != marker_freq) {
-        marker_freq = cur()->freq + rit_hz;
+    if (cur()->freq + rx_offset() != marker_freq) {
+        marker_freq = cur()->freq + rx_offset();
         marker_left = 50;
     }
     const uint16_t *raw = spectrum_columns();
@@ -1168,12 +1238,18 @@ static void draw_panel(void)
 {
     char t[8];
     const char *lbl[4];
-    for (int k = 0; k < 4; k++)
-        lbl[k] = softkey_labels[wp.page][k];
-    if (wp.page == 5)
-        lbl[3] = TR("SETT", "МЕНЮ");
+    int page = key_page(0), pos = 0, n = 0;
+    for (int k = 0; k < 4; k++) {
+        int fn = soft_keys[keyset_of(cur()->mode)][page * 4 + k];
+        lbl[k] = fn == FN_NONE ? "" : fn == FN_SETT ? TR("SETT", "МЕНЮ") : key_fns[fn].label;
+    }
     draw_labels(lbl);
-    snprintf(t, sizeof t, "[%d/%d]", wp.page + 1, NUM_PAGES);
+    for (int p = 0; p < NUM_PAGES; p++)
+        if (page_used(p)) {
+            n++;
+            pos += p <= page;
+        }
+    snprintf(t, sizeof t, "[%d/%d]", pos, n);
     lcd_fill(6, 45, 5 + lcd_text_width(&font8, t), 45 + font8.height - 1, false);
     lcd_text_f(&font8, 6, 45, t, false);
 }
@@ -1826,7 +1902,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -1916,6 +1992,7 @@ static const mitem_t mi_sys[] = {
     {L("BANDS", "ДИАПАЗОНЫ"), MI_BANDS, NULL},
     {L("AUTO MODE", "АВТОМОДУЛЯЦИЯ"), MI_SET, &set_auto_mode},
     {L("REGION", "РАЙОН IARU"), MI_SET, &set_region},
+    {L("SOFT KEYS", "КНОПКИ F1-F4"), MI_KEYS, NULL},
     {L("BAND PUSH", "НАЖАТИЕ BAND"), MI_SET, &set_band_push},
     {L("TUNE PUSH", "НАЖАТИЕ TUNE"), MI_SET, &set_tune_push},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
@@ -2000,6 +2077,12 @@ static const mitem_t *menu_item(void)
 {
     int sel = menu_sub ? menu_sub_sel : menu_cat_sel[menu_cat];
     return &menu_cat_cur()->items[sel];
+}
+
+static bool menu_opens(const mitem_t *it)
+{
+    return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
+           it->kind == MI_RESET || it->kind == MI_KEYS;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2237,8 +2320,7 @@ static void draw_menu(void)
         if (it->kind == MI_SET && it->arg == active_filter())
             lcd_fill(1, y + 3, 2, y + 5, !on);
         lcd_text_f(&font8, 5, y + 1, tr(it->label), on);
-        if (it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
-            it->kind == MI_RESET) {
+        if (menu_opens(it)) {
             menu_chevron(x1 - 6, y + 4, !on);
         } else {
             menu_value(it, v, sizeof v);
@@ -2250,9 +2332,103 @@ static void draw_menu(void)
     draw_scrollbar_at(9, top, n, MENU_ROWS);
 
     const mitem_t *it = menu_item();
-    const char *right = it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
-                        it->kind == MI_RESET ? TR("OPEN", "ОТКР") : menu_is_toggle(it) ? TR("TOGG", "ПЕР.") : TR("EDIT", "ИЗМ.");
+    const char *right = menu_opens(it) ? TR("OPEN", "ОТКР") : menu_is_toggle(it) ? TR("TOGG", "ПЕР.") : TR("EDIT", "ИЗМ.");
     draw_menu_footer(TR("BACK", "НАЗАД"), NULL, NULL, right);
+}
+
+/* ---- SOFT KEYS (own): all 24 keys of a set on one screen, one row per page. Tune encoder = cursor
+ * or, while assigning, the function; TUNE push / F4 = assign / OK (stored at once), F1 = back / cancel,
+ * F2 = next set, F3 = defaults of the set (asks). ---- */
+static int sk_set, sk_pos, sk_orig;
+static bool sk_edit, sk_ask;
+
+static void open_keys(void)
+{
+    sk_set = keyset_of(cur()->mode);
+    sk_pos = 0;
+    sk_edit = sk_ask = false;
+    state = UI_KEYS;
+}
+
+static void draw_keys(bool blink)
+{
+    static const lstr_t set_names[KEYSET_COUNT] = {L("PHONE", "ГОЛОС"), L("CW", "CW"), L("DATA", "ЦИФРА")};
+    char t[32];
+    lcd_clear();
+    if (sk_ask) {
+        draw_list_title(tr(set_names[sk_set]), 0, 0);
+        const char *q = TR("DEFAULT KEYS?", "ВЕРНУТЬ ИСХОДНЫЕ?");
+        lcd_text_f(&font8, (128 - lcd_text_width(&font8, q)) / 2, 26, q, false);
+        draw_menu_footer(TR("NO", "НЕТ"), NULL, NULL, TR("YES", "ДА"));
+        return;
+    }
+    snprintf(t, sizeof t, "%s: %s", tr(set_names[sk_set]), tr(key_fns[soft_keys[sk_set][sk_pos]].name));
+    draw_list_title(t, 0, 0);
+    for (int i = 0; i < KEY_SLOTS; i++) {
+        int x = 8 + 30 * (i % 4), y = 8 + 8 * (i / 4);
+        const char *l = key_fns[soft_keys[sk_set][i]].label;
+        bool on = i == sk_pos && !(sk_edit && blink);
+        if (i % 4 == 0) {
+            snprintf(t, sizeof t, "%d", i / 4 + 1);
+            lcd_text_f(&font8, 0, y, t, false);
+        }
+        if (on)
+            lcd_fill(x, y, x + 28, y + 7, true);
+        lcd_text_f(&font8, x + (30 - lcd_text_width(&font8, l)) / 2, y, l, on);
+    }
+    draw_menu_footer(sk_edit ? TR("CANC", "ОТМ.") : TR("BACK", "НАЗ."), sk_edit ? NULL : TR("SET", "НАБ."),
+                     sk_edit ? NULL : TR("DEF", "ИСХ."), sk_edit ? TR("OK", "ОК") : TR("EDIT", "ИЗМ."));
+}
+
+static void keys_save(void)
+{
+    if (settings_save_keys() < 0)
+        msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
+}
+
+static void keys_key(int code, bool lng)
+{
+    uint8_t *fn = &soft_keys[sk_set][sk_pos];
+    bool back = code == KEY_F1 || (lng && code == KEY_TUNE_PUSH);
+    bool ok = !lng && (code == KEY_F4 || code == KEY_TUNE_PUSH);
+    if (sk_ask) {
+        if (!lng && code == KEY_F4) {
+            settings_default_keys(sk_set);
+            sk_ask = false;
+            keys_save();
+        } else if (back) {
+            sk_ask = false;
+        }
+    } else if (sk_edit) {
+        if (back) {
+            *fn = sk_orig;
+            sk_edit = false;
+        } else if (ok) {
+            sk_edit = false;
+            if (*fn != sk_orig)
+                keys_save();
+        }
+    } else if (back) {
+        state = UI_MENU;
+    } else if (ok) {
+        sk_orig = *fn;
+        sk_edit = true;
+    } else if (code == KEY_F2) {
+        sk_set = (sk_set + 1) % KEYSET_COUNT;
+    } else if (code == KEY_F3) {
+        sk_ask = true;
+    }
+}
+
+static void keys_dial(int d)
+{
+    if (sk_ask)
+        return;
+    uint8_t *fn = &soft_keys[sk_set][sk_pos];
+    if (sk_edit)
+        *fn = ((*fn + d) % FN_COUNT + FN_COUNT) % FN_COUNT;
+    else
+        sk_pos = ((sk_pos + d) % KEY_SLOTS + KEY_SLOTS) % KEY_SLOTS;
 }
 
 static void menu_end_edit(bool save)
@@ -2303,6 +2479,9 @@ static void menu_activate(void)
         break;
     case MI_BANDS:
         wp.flags ^= WP_FLAG_FULLBAND;
+        break;
+    case MI_KEYS:
+        open_keys();
         break;
     case MI_CSN:
         menu_back = true;
@@ -2483,92 +2662,101 @@ static void debug_key(int code, bool lng)
         state = UI_MAIN;                /* any other key leaves */
 }
 
+static void toggle_nr(void)
+{
+    nr_on ^= 1;
+    apply_nr();
+    popup(nr_on ? TR("NR ON", "NR ВКЛ") : TR("NR OFF", "NR ВЫКЛ"));
+    if (settings_save_own() < 0)
+        msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
+}
+
+/* Soft key k (0..3) of the page on screen. Long press: VER = DEBUG menu, QSK = QSK TIME, FILT = NR on /
+ * off, NR = NR LEVEL, SQL = squelch on / off, the others nothing. */
 static void softkey(int k, bool lng)
 {
+    int fn = soft_keys[keyset_of(cur()->mode)][key_page(0) * 4 + k];
     if (lng) {
-        if (wp.page == 3 && k == 3 && state == UI_MAIN) {   /* VER: hold 1 s = DEBUG */
-            open_debug();
-            return;
-        }
-        if (wp.page == 1 && k == 3)     /* QSK long: QSK TIME */
-            open_edit(&set_qsk_time);
-        if (wp.page == 5 && k == 0 && state == UI_MAIN) {   /* FILT long (own): noise reduction on / off */
-            nr_on ^= 1;
-            apply_nr();
-            popup(nr_on ? TR("NR ON", "NR ВКЛ") : TR("NR OFF", "NR ВЫКЛ"));
-            if (settings_save_own() < 0)
-                msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
-        }
-        if (wp.page == 5 && k == 2 && state == UI_MAIN) {   /* SQL long (own): squelch on / off */
+        panel_until = 0;
+        switch (fn) {
+        case FN_VER: open_debug(); break;
+        case FN_QSK: open_edit(&set_qsk_time); break;
+        case FN_FILT: toggle_nr(); break;
+        case FN_NR: open_edit(&set_nr_level); break;
+        case FN_SQL:
             sql_on ^= 1;
             popup(sql_on ? TR("SQL ON", "ПШ ВКЛ") : TR("SQL OFF", "ПШ ВЫКЛ"));
             if (settings_save_own() < 0)
                 msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
+            break;
+        default: break;
         }
-        panel_until = 0;
         return;
     }
-    switch (wp.page * 4 + k) {
-    case 0:                             /* V/M */
-        toggle_vm();
-        break;
-    case 1:                             /* A/B */
+    panel_until = millis() + PANEL_MS;  /* stays open unless the key leaves the main screen */
+    switch (fn) {
+    case FN_VM: toggle_vm(); break;
+    case FN_AB:
         wp.cur_vfo = !wp.cur_vfo;
         if (!memory_mode())
             apply_all();
         break;
-    case 2:                             /* MW */
-        open_mw();
+    case FN_MW: open_mw(); break;
+    case FN_MC: open_mc(); break;
+    case FN_CWF: open_edit(&set_cw_flt); break;
+    case FN_CWT: open_edit(&set_cw_tone); break;
+    case FN_CWR: open_edit(&set_cw_ratio); break;
+    case FN_QSK: toggle_qsk(); break;   /* key-controlled TX on / off, icon on the main screen */
+    case FN_KS: open_edit(&set_key_speed); break;
+    case FN_KM: open_edit(&set_key_mode); break;
+    case FN_IMB: open_edit(&set_iambic); break;
+    case FN_CSN:
+        open_csn();
         break;
-    case 3:                             /* MC */
-        open_mc();
+    case FN_SPL: wp.flags ^= WP_FLAG_SPLIT; break;
+    case FN_DIS: open_edit(&set_disp); break;
+    case FN_BP:
+        wp.flags ^= WP_FLAG_BEEP;
+        popup(wp.flags & WP_FLAG_BEEP ? TR("BEEP ON", "ЗВУК ВКЛ") : TR("BEEP OFF", "ЗВУК ВЫКЛ"));
         break;
-    case 4: open_edit(&set_cw_flt); break;        /* CWF */
-    case 5: open_edit(&set_cw_tone); break;       /* CWT */
-    case 6: open_edit(&set_cw_ratio); break;      /* CWR = CW RATIO */
-    case 7:                             /* QSK: key-controlled TX on / off, icon on the main screen */
-        toggle_qsk();
+    case FN_VER: open_version(); break;
+    case FN_WFM: fm_enter(); break;
+    case FN_BSM:
+        wp.flags ^= WP_FLAG_FULLBAND;
+        popup(wp.flags & WP_FLAG_FULLBAND ? TR("FULL BAND", "ВСЕ ЧАСТОТЫ") : TR("HAM BAND", "ЛЮБ. ДИАП."));
         break;
-    case 8: open_edit(&set_key_speed); break;     /* KS */
-    case 9: open_edit(&set_key_mode); break;      /* KM */
-    case 10: open_edit(&set_iambic); break;       /* IMB */
-    case 11: open_csn(); break;                   /* CSN */
-    case 12:                            /* SPL: split on / off */
-        wp.flags ^= WP_FLAG_SPLIT;
-        dirty = true;
-        break;
-    case 13: open_edit(&set_disp); break;         /* DIS */
-    case 18: open_edit(&set_mic_gain); break;     /* MG */
-    case 19: open_edit(&set_tx_power); break;     /* TXP */
-    case 20: {                                    /* FILT (own page 6): current mode's filter */
+    case FN_MG: open_edit(&set_mic_gain); break;
+    case FN_TXP: open_edit(&set_tx_power); break;
+    case FN_FILT: {                     /* the current mode's filter */
         int fg = filt_group(cur()->mode);
         open_edit(fg < 0 ? &set_cw_flt : &set_filt[fg]);
         break;
     }
-    case 21: open_edit(&set_zoom); break;         /* ZOOM (own page 6) */
-    case 22:                            /* SQL (own page 6): level of the current mode */
+    case FN_ZOOM: open_edit(&set_zoom); break;
+    case FN_SQL:                        /* level of the current mode */
         open_edit(cur()->mode == MODE_LSB || cur()->mode == MODE_USB ? &set_ssb_sql : &set_sql);
         break;
-    case 23: open_menu(); break;                  /* SETT: SETTINGS menu (own) */
-    case 14:                            /* BP */
-        wp.flags ^= WP_FLAG_BEEP;
-        popup(wp.flags & WP_FLAG_BEEP ? TR("BEEP ON", "ЗВУК ВКЛ") : TR("BEEP OFF", "ЗВУК ВЫКЛ"));
+    case FN_SETT: open_menu(); break;
+    case FN_RIT:
+        offset_toggle(&rit_on);
+        apply_freq();
+        panel_until = 0;                /* the dial turns the offset now, not the page */
         break;
-    case 15:                            /* VER (own screen) */
-        open_version();
+    case FN_XIT:
+        offset_toggle(&xit_on);
+        apply_freq();
+        panel_until = 0;
         break;
-    case 16:                            /* WFM */
-        fm_enter();
-        break;
-    case 17:                            /* BSM */
-        wp.flags ^= WP_FLAG_FULLBAND;
-        popup(wp.flags & WP_FLAG_FULLBAND ? TR("FULL BAND", "ВСЕ ЧАСТОТЫ") : TR("HAM BAND", "ЛЮБ. ДИАП."));
-        break;
-    default:
-        popup(TR("NOT YET", "НЕ ГОТОВО"));
-        break;
+    case FN_NR: toggle_nr(); break;
+    case FN_AGC: open_edit(&set_agc); break;
+    case FN_COMP: open_edit(&set_comp); break;
+    case FN_CESSB: open_edit(&set_cessb); break;
+    case FN_LCUT: open_edit(&set_low_cut); break;
+    case FN_DEC: open_edit(&set_cw_dec); break;
+    default: break;
     }
-    panel_until = state == UI_MAIN ? millis() + PANEL_MS : 0;
+    if (state != UI_MAIN)
+        panel_until = 0;
 }
 
 /* Right part of the second line in memory mode / MW / MC: "MEMO|MW|MC" @85 + channel @115. */
@@ -2756,14 +2944,14 @@ static void draw_band_label(const vfo_t *v, bool line2)
         lcd_text_f(&font8, 128 - w, 31, t, false);
 }
 
-/* Own: RIT offset on line 2. With the CW decoder a short form at the left end ("R+0.12", the text
+/* Own: RIT / XIT offset on line 2. With the CW decoder a short form at the left end ("R+0.12", the text
  * follows it), in memory mode in place of the other VFO (the MEMO tag has the right end), else at the
  * right end next to the other VFO. Returns the first free column after the short form. */
 static int draw_rit(bool cwd)
 {
     char t[16];
     int a = rit_hz < 0 ? -rit_hz : rit_hz;
-    snprintf(t, sizeof t, "%s%c%d.%02d", cwd ? "R" : "RIT", rit_hz < 0 ? '-' : '+', a / 1000, a / 10 % 100);
+    snprintf(t, sizeof t, "%s%c%d.%02d", rit_on && xit_on ? (cwd ? "RX" : "R/X") : rit_on ? (cwd ? "R" : "RIT") : (cwd ? "X" : "XIT"), rit_hz < 0 ? '-' : '+', a / 1000, a / 10 % 100);
     int w = lcd_text_width(&font8, t);
     int x = cwd || memory_mode() ? 3 : 128 - w;
     lcd_text_f(&font8, x, 31, t, false);
@@ -2807,6 +2995,11 @@ static void draw(void)
         lcd_flush();
         return;
     }
+    if (state == UI_KEYS) {
+        draw_keys(blink);
+        lcd_flush();
+        return;
+    }
 
     /* Split TX (stock 0x08033400): the TX VFO takes over the main line, the RX one moves down. */
     bool stx = txing && (wp.flags & WP_FLAG_SPLIT) && !memory_mode();
@@ -2831,10 +3024,10 @@ static void draw(void)
     if (nr_active(v->mode) && state != UI_MC)  /* own: NR on, small tag over the VFO letter */
         lcd_text_f(&font6, 2, 11, "NR", false);
     lcd_text_f(&font8, 3, 19, vi ? "B" : "A", false);
-    draw_main_freq(v->freq, (state == UI_MAIN || state == UI_MSGBOX) && !rit_on ? step_pos() : -1);
+    draw_main_freq(v->freq, (state == UI_MAIN || state == UI_MSGBOX) && !offset_on() ? step_pos() : -1);
 
     bool cwd = cwdec_shown(v->mode) && state != UI_MC && state != UI_MW && state != UI_EDIT && !stx;
-    bool rit = rit_on && state != UI_MW && state != UI_MC;
+    bool rit = offset_on() && state != UI_MW && state != UI_MC;
     if (popup_until && now < popup_until) {
         lcd_text_f(&font8, 3, 31, popup_text, false);
     } else if (cwd) {
@@ -2925,6 +3118,9 @@ static void handle_key(int ev)
 
     if (state == UI_FM) {
         fm_key(code);
+    } else if (state == UI_VER && lng && code == KEY_F4) {
+        menu_back = false;
+        open_debug();                   /* hidden: hold F4 in VERSION (or the VER soft key) */
     } else if (state == UI_VER || state == UI_MSGBOX) {
         state = state == UI_VER && menu_back ? UI_MENU : UI_MAIN;
         menu_back = false;
@@ -2942,6 +3138,8 @@ static void handle_key(int ev)
     } else if (state == UI_CSN) {
         if (!lng)
             csn_key(code);
+    } else if (state == UI_KEYS) {
+        keys_key(code, lng);
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
             dialog_key(code);
@@ -2962,7 +3160,7 @@ static void handle_key(int ev)
         int dir = code == KEY_BAND_UP ? 1 : -1;
         if (lng != (band_push != 0)) {          /* own BAND PUSH: short and long swapped */
             int p = step_pos() - dir;           /* BAND- long: one place to the left */
-            if (!rit_on)                        /* RIT: the dial does not use the step */
+            if (!offset_on())                   /* RIT: the dial does not use the step */
                 step_set(p < 0 ? STEP_10MHZ : p > STEP_10MHZ ? 0 : p);
         } else if (memory_mode()) {
             memory_step(dir);
@@ -2982,9 +3180,12 @@ static void handle_key(int ev)
          * MHz (a digit set to MHz by BAND goes to 100 kHz); hold 0.5 s = RIT on / off. TUNE PUSH = RIT
          * swaps them. While RIT is on the cursor press zeroes the offset instead. */
         if (lng != (tune_push != 0)) {
-            rit_toggle();
+            if (offset_on())
+                offset_off();
+            else
+                offset_toggle(&rit_on);
             apply_freq();
-        } else if (rit_on) {
+        } else if (offset_on()) {
             rit_hz = 0;
             apply_freq();
         } else {
@@ -2994,6 +3195,7 @@ static void handle_key(int ev)
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
         bool open = panel_until && millis() < panel_until;
         panel_until = millis() + PANEL_MS;
+        wp.page = key_page(0);          /* the set of this mode may have other pages */
         if (open)
             softkey(code == KEY_F1 ? 0 : code == KEY_F2 ? 1 : code == KEY_F3 ? 2 : 3, lng);
     } else {
@@ -3041,6 +3243,8 @@ static void tune(int d, uint32_t now)
         ver_top = t < 0 ? 0 : t > VER_ROWS - VER_VIS ? VER_ROWS - VER_VIS : t;
     } else if (state == UI_CSN) {
         csn_dial(d);
+    } else if (state == UI_KEYS) {
+        keys_dial(d);
     } else if (state == UI_MW) {
         dlg_ch = wrap_ch(dlg_ch + d);
     } else if (state == UI_MC) {
@@ -3048,12 +3252,11 @@ static void tune(int d, uint32_t now)
         if (ch >= 0)
             dlg_ch = ch;
     } else if (panel_until && now < panel_until) {
-        int p = wp.page + (d > 0 ? 1 : -1);
-        wp.page = p < 0 ? NUM_PAGES - 1 : p >= NUM_PAGES ? 0 : p;
+        wp.page = key_page(d > 0 ? 1 : -1);
         panel_until = now + PANEL_MS;
     } else if (wp.flags & WP_FLAG_LOCK) {
         return;
-    } else if (rit_on) {
+    } else if (offset_on()) {
         int32_t r = rit_hz + d * RIT_STEP;
         rit_hz = r < -RIT_MAX ? -RIT_MAX : r > RIT_MAX ? RIT_MAX : r;
         apply_freq();

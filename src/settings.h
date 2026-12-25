@@ -155,6 +155,19 @@ extern uint8_t band_push;
 extern uint8_t tune_push;
 /* Own: IARU region of the band plan, 0..2 = Region 1..3 (own block v21). */
 extern uint8_t band_region;
+/* Own: soft keys, a set of 6 pages x 4 keys per mode group, own EEPROM block at 0x1E00. The numbers
+ * are stored: append only. */
+enum {
+    FN_NONE, FN_VM, FN_AB, FN_MW, FN_MC, FN_CWF, FN_CWT, FN_CWR, FN_QSK, FN_KS, FN_KM, FN_IMB, FN_CSN,
+    FN_SPL, FN_DIS, FN_BP, FN_VER, FN_WFM, FN_BSM, FN_MG, FN_TXP, FN_FILT, FN_ZOOM, FN_SQL, FN_SETT,
+    FN_RIT, FN_XIT, FN_NR, FN_AGC, FN_COMP, FN_CESSB, FN_LCUT, FN_DEC, FN_COUNT
+};
+enum { KEYSET_PHONE, KEYSET_CW, KEYSET_DATA, KEYSET_COUNT };
+#define KEY_PAGES 6
+#define KEY_SLOTS (KEY_PAGES * 4)
+extern uint8_t soft_keys[KEYSET_COUNT][KEY_SLOTS];
+void settings_default_keys(int set);
+int settings_save_keys(void);           /* <0 on EEPROM error */
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

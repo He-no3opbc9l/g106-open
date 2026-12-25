@@ -495,16 +495,18 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
   `make test-tx` checks the real chain of audio.c (level and sideband, LSB / USB, every level; needs qemu-arm).
 - Own block v19 "GOPJ": `cessb`, word 11 byte 1 (0 = off, default; 1..13 = 0..12 dB; 1 was "on" = 0 dB).
 
-## RIT and key assignment (own)
+## RIT / XIT and key assignment (own)
 
-- Stock has no RIT (CI-V `21` only stores the values, same here). `rit_on` / `rit_hz` in radio.c: added in `lo_offset()`,
-  so RX only; band filters and DAC follow the dial. +-9990 Hz, 10 Hz steps. `rit_check()` in `apply_freq()` drops it when
+- Stock has no RIT (CI-V `21` only stores the values, same here). `rit_on` / `xit_on` share `rit_hz` in radio.c: RIT is added
+  in `lo_offset()`, XIT in `tx_freq()`. +-9990 Hz, 10 Hz steps. `offset_check()` in `apply_freq()` drops it when
   the VFO / memory channel, frequency or mode is no longer the one it was switched on with. Never stored.
 - BAND PUSH / TUNE PUSH (SETTINGS > SYSTEM) swap short and long press of BAND-/BAND+ (band, step cursor) and of the tuning
   encoder (step cursor, RIT). With RIT on the encoder's cursor press zeroes the offset, the BAND cursor press does nothing.
 - Own block v20 "GOPK": `band_push`, `tune_push`, word 11 bytes 2 and 3 (0 = default, 1 = swapped).
 
-## Band plan region (own)
+## Soft keys, band plan region (own)
 
+- Soft keys: `key_fns[]` (radio.c) by function number `FN_*` (settings.h, stored: append only), sets `soft_keys[3][24]` for
+  phone / CW / data. EEPROM 0x1E00: "KEY1", 72 bytes, CRC over 19 words. `key_page()` skips empty pages. Work params keep the page.
 - Band plan: rows of `plan[]` have a region mask. Sources: IARU Region 2 plan (Sept 2020), Region 3 document R3-004 (3 Sept 2019).
 - Own block v21 "GOPL": `band_region` word 12 byte 0.

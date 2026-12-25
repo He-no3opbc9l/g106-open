@@ -231,6 +231,53 @@ uint8_t band_push;
 uint8_t tune_push;
 uint8_t band_region;
 
+/* Soft-key sets, own EEPROM block at 0x1E00: magic, function numbers, CRC over 19 words. */
+#define EE_KEYS    0x1E00
+#define KEYS_MAGIC 0x3159454Bu     /* "KEY1" */
+typedef struct {
+    uint32_t magic;
+    uint8_t fn[KEYSET_COUNT][KEY_SLOTS];
+    uint32_t crc;
+} keys_block_t;
+_Static_assert(sizeof(keys_block_t) == 80, "soft-key block layout");
+
+uint8_t soft_keys[KEYSET_COUNT][KEY_SLOTS];
+
+void settings_default_keys(int set)
+{
+    static const uint8_t def[KEYSET_COUNT][KEY_SLOTS] = {
+        [KEYSET_PHONE] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_FILT, FN_NR, FN_SQL, FN_AGC,
+                          FN_MG, FN_COMP, FN_CESSB, FN_TXP,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
+                          FN_LCUT, FN_DIS, FN_WFM, FN_SETT},
+        [KEYSET_CW] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_CWF, FN_CWT, FN_KS, FN_QSK,
+                       FN_NONE, FN_NONE, FN_DEC, FN_NR,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
+                       FN_TXP, FN_DIS, FN_WFM, FN_SETT},
+        [KEYSET_DATA] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_FILT, FN_AGC, FN_LCUT, FN_TXP,
+                         FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,  FN_NONE, FN_DIS, FN_WFM, FN_SETT},
+    };
+    memcpy(soft_keys[set], def[set], KEY_SLOTS);
+}
+
+int settings_save_keys(void)
+{
+    keys_block_t b = {.magic = KEYS_MAGIC};
+    memcpy(b.fn, soft_keys, sizeof b.fn);
+    b.crc = crc_words(&b, 19);
+    return ee_write(EE_KEYS, &b, sizeof b);
+}
+
+static void load_keys(void)
+{
+    keys_block_t b;
+    for (int s = 0; s < KEYSET_COUNT; s++)
+        settings_default_keys(s);
+    if (ee_read(EE_KEYS, &b, sizeof b) < 0 || b.magic != KEYS_MAGIC || crc_words(&b, 19) != b.crc)
+        return;
+    for (int s = 0; s < KEYSET_COUNT; s++)
+        for (int k = 0; k < KEY_SLOTS; k++)
+            soft_keys[s][k] = b.fn[s][k] < FN_COUNT ? b.fn[s][k] : FN_NONE;
+}
+
 static void own_defaults(void)
 {
     static const uint8_t filt[FILT_COUNT] = {27, 30, 40, 30};
@@ -528,12 +575,13 @@ int settings_load(void)
         if (own.page == 5 && wp.page == 4)
             wp.page = own.page;                 /* our page 6 survives power cycles */
     }
+    load_keys();
     return ok ? 0 : -1;
 }
 
 /* Stock FACTORY RESET (boot 0x0803458c, MODE held at power-on): work params, param2, band slots,
  * call sign and the CW / scope settings back to defaults; memories, FM channels and the TX IQ
- * calibration stay. Own: the own block too, except FREQ CAL (calibration) and the UI language.
+ * calibration stay. Own: the own block and the soft keys too, except FREQ CAL (calibration) and the UI language.
  * Call after settings_load(). Returns <0 if a block could not be written. */
 int settings_factory_reset(void)
 {
@@ -558,6 +606,10 @@ int settings_factory_reset(void)
     if (settings_save_settings() < 0)
         rc = -1;
     if (settings_save_own() < 0)
+        rc = -1;
+    for (int s = 0; s < KEYSET_COUNT; s++)
+        settings_default_keys(s);
+    if (settings_save_keys() < 0)
         rc = -1;
     return rc;
 }

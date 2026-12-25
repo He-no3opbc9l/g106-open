@@ -504,9 +504,13 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
   encoder (step cursor, RIT). With RIT on the encoder's cursor press zeroes the offset, the BAND cursor press does nothing.
 - Own block v20 "GOPK": `band_push`, `tune_push`, word 11 bytes 2 and 3 (0 = default, 1 = swapped).
 
-## Soft keys, band plan region (own)
+## Soft keys, CW messages, beacon, band plan region (own)
 
 - Soft keys: `key_fns[]` (radio.c) by function number `FN_*` (settings.h, stored: append only), sets `soft_keys[3][24]` for
   phone / CW / data. EEPROM 0x1E00: "KEY1", 72 bytes, CRC over 19 words. `key_page()` skips empty pages. Work params keep the page.
+- CW messages: EEPROM 0x1C00, 6 records of 64 bytes {0xA5, text[62], byte sum}; `*` = call sign. `keyer_send()` runs the text
+  through the keyer (dot 1200 / WPM, dash x ratio, gaps 3 / 7 dots), requests TX also with QSK off; a paddle stops it.
+- Beacon (`beacon_poll`): message, pause after the end of TX, repeat. Never stored as on.
 - Band plan: rows of `plan[]` have a region mask. Sources: IARU Region 2 plan (Sept 2020), Region 3 document R3-004 (3 Sept 2019).
-- Own block v21 "GOPL": `band_region` word 12 byte 0.
+- Own block v21 "GOPL": `band_region` word 12 byte 0; v22 "GOPM": `beacon_msg` byte 1, `beacon_pause` (s) bytes 2..3.
+  "GOPN" is the magic of v1: skip it for the next version.

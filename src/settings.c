@@ -158,6 +158,7 @@ int settings_save_param2(void)
 #define OWN_MAGICJ  0x4A504F47u     /* "GOPJ": v19, 64 bytes, CRC over 15 words (+ CESSB in word 11) */
 #define OWN_MAGICK  0x4B504F47u     /* "GOPK": v20, 64 bytes, CRC over 15 words (+ BAND PUSH, TUNE PUSH in word 11) */
 #define OWN_MAGICL  0x4C504F47u     /* "GOPL": v21, 64 bytes, CRC over 15 words (+ band plan region in word 12) */
+#define OWN_MAGICM  0x4D504F47u     /* "GOPM": v22, 64 bytes, CRC over 15 words (+ beacon in word 12); next: not "GOPN" (v1) */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
@@ -194,7 +195,8 @@ typedef struct {
     uint8_t band_push;          /* v20: BAND-/BAND+ short press 0 band / 1 step cursor (v12..v19: 0) */
     uint8_t tune_push;          /* v20: TUNE short press 0 step cursor / 1 RIT (v12..v19: 0) */
     uint8_t band_region;        /* v21: band plan region 0..2 = 1..3 (v12..v20: 0) */
-    uint8_t pad21[3];
+    uint8_t beacon_msg;         /* v22: beacon message 0..5 */
+    uint16_t beacon_pause;      /* v22: beacon pause, s */
     uint32_t rsv[2];            /* free for later versions, 0 */
     uint32_t crc;               /* v12+: word 15 */
 } own_block_t;
@@ -230,6 +232,8 @@ uint8_t cessb_level;
 uint8_t band_push;
 uint8_t tune_push;
 uint8_t band_region;
+uint8_t beacon_msg;
+int16_t beacon_pause;
 
 /* Soft-key sets, own EEPROM block at 0x1E00: magic, function numbers, CRC over 19 words. */
 #define EE_KEYS    0x1E00
@@ -250,7 +254,7 @@ void settings_default_keys(int set)
                           FN_MG, FN_COMP, FN_CESSB, FN_TXP,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
                           FN_LCUT, FN_DIS, FN_WFM, FN_SETT},
         [KEYSET_CW] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_CWF, FN_CWT, FN_KS, FN_QSK,
-                       FN_NONE, FN_NONE, FN_DEC, FN_NR,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
+                       FN_MSG, FN_BCN, FN_DEC, FN_NR,  FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,
                        FN_TXP, FN_DIS, FN_WFM, FN_SETT},
         [KEYSET_DATA] = {FN_VM, FN_AB, FN_MW, FN_MC,  FN_FILT, FN_AGC, FN_LCUT, FN_TXP,
                          FN_SPL, FN_RIT, FN_XIT, FN_ZOOM,  FN_NONE, FN_DIS, FN_WFM, FN_SETT},
@@ -276,6 +280,36 @@ static void load_keys(void)
     for (int s = 0; s < KEYSET_COUNT; s++)
         for (int k = 0; k < KEY_SLOTS; k++)
             soft_keys[s][k] = b.fn[s][k] < FN_COUNT ? b.fn[s][k] : FN_NONE;
+}
+
+/* CW messages: 64-byte records {0xA5, text[62], sum of the text bytes}. */
+#define EE_MSG 0x1C00
+
+static uint8_t msg_sum(const uint8_t *rec)
+{
+    uint8_t s = 0;
+    for (int k = 1; k < 63; k++)
+        s += rec[k];
+    return s;
+}
+
+void settings_read_message(int i, char out[MSG_LEN + 1])
+{
+    static const char *const def[MSG_COUNT] = {"CQ CQ CQ DE * * K", "* * K", "UR 5NN 5NN TU", "", "", "VVV DE * *"};
+    uint8_t rec[64];
+    strcpy(out, def[i]);                    /* never written */
+    if (ee_read(EE_MSG + 64 * i, rec, sizeof rec) < 0 || rec[0] != 0xA5 || msg_sum(rec) != rec[63])
+        return;
+    memcpy(out, rec + 1, MSG_LEN);
+    out[MSG_LEN] = 0;
+}
+
+int settings_write_message(int i, const char *s)
+{
+    uint8_t rec[64] = {0xA5};
+    strncpy((char *)rec + 1, s, MSG_LEN);
+    rec[63] = msg_sum(rec);
+    return ee_write(EE_MSG + 64 * i, rec, sizeof rec);
 }
 
 static void own_defaults(void)
@@ -309,6 +343,8 @@ static void own_defaults(void)
     band_push = 0;
     tune_push = 0;
     band_region = 0;
+    beacon_msg = 0;
+    beacon_pause = 30;
 }
 
 /* Stored code of each NFM_DEV_*: 0 / 1 were 2.5 / 5 kHz before the steps between them came. */
@@ -316,13 +352,13 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICL, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICM, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
                        nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev_code[nfm_dev],
                        band_label, auto_mode, step_dot, cessb_level, band_push, tune_push,
-                       band_region, {0, 0, 0}, {0}, 0};
+                       band_region, beacon_msg, (uint16_t)beacon_pause, {0}, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
 }
@@ -479,7 +515,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v21 = own.magic == OWN_MAGICL && crc_words(&own, 15) == ow[15];
+        bool v22 = own.magic == OWN_MAGICM && crc_words(&own, 15) == ow[15];
+        bool v21 = v22 || (own.magic == OWN_MAGICL && crc_words(&own, 15) == ow[15]);
         bool v20 = v21 || (own.magic == OWN_MAGICK && crc_words(&own, 15) == ow[15]);
         bool v19 = v20 || (own.magic == OWN_MAGICJ && crc_words(&own, 15) == ow[15]);
         bool v18 = v19 || (own.magic == OWN_MAGICI && crc_words(&own, 15) == ow[15]);
@@ -568,6 +605,10 @@ int settings_load(void)
         }
         if (v21)
             band_region = own.band_region <= 2 ? own.band_region : 0;
+        if (v22) {
+            beacon_msg = own.beacon_msg < MSG_COUNT ? own.beacon_msg : 0;
+            beacon_pause = own.beacon_pause >= BEACON_PAUSE_MIN && own.beacon_pause <= BEACON_PAUSE_MAX ? own.beacon_pause : 30;
+        }
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;
@@ -581,7 +622,7 @@ int settings_load(void)
 
 /* Stock FACTORY RESET (boot 0x0803458c, MODE held at power-on): work params, param2, band slots,
  * call sign and the CW / scope settings back to defaults; memories, FM channels and the TX IQ
- * calibration stay. Own: the own block and the soft keys too, except FREQ CAL (calibration) and the UI language.
+ * calibration stay (own: the CW messages too). Own: the own block and the soft keys too, except FREQ CAL (calibration) and the UI language.
  * Call after settings_load(). Returns <0 if a block could not be written. */
 int settings_factory_reset(void)
 {

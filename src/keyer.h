@@ -31,6 +31,15 @@ bool keyer_request(void);               /* paddle pressed while not ready (clear
 bool keyer_active(void);                /* TX hang: keying in progress or QSK time not over */
 bool keyer_down(void);                  /* key currently on */
 
+/* Own: send a text with the keyer timing (speed, ratio); it asks for TX itself, also with QSK off.
+ * Touching a paddle stops it. Characters without a code are skipped. */
+void keyer_send(const char *text);
+void keyer_stop(void);
+bool keyer_sending(void);
+const char *keyer_text(int *pos);       /* the text and how far it has been sent */
+bool keyer_send_aborted(void);          /* the last text was stopped by a paddle */
+#define KEYER_TEXT_MAX 255
+
 void keyer_tick_1ms(void);              /* call from SysTick */
 
 #endif

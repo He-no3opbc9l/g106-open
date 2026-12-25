@@ -155,12 +155,20 @@ extern uint8_t band_push;
 extern uint8_t tune_push;
 /* Own: IARU region of the band plan, 0..2 = Region 1..3 (own block v21). */
 extern uint8_t band_region;
+/* Own: CW beacon (own block v22): message 0..MSG_COUNT-1 and the pause after it in seconds. */
+#define MSG_COUNT 6
+#define MSG_LEN   61                    /* characters */
+#define BEACON_PAUSE_MIN 5
+#define BEACON_PAUSE_MAX 600
+extern uint8_t beacon_msg;
+extern int16_t beacon_pause;
+
 /* Own: soft keys, a set of 6 pages x 4 keys per mode group, own EEPROM block at 0x1E00. The numbers
  * are stored: append only. */
 enum {
     FN_NONE, FN_VM, FN_AB, FN_MW, FN_MC, FN_CWF, FN_CWT, FN_CWR, FN_QSK, FN_KS, FN_KM, FN_IMB, FN_CSN,
     FN_SPL, FN_DIS, FN_BP, FN_VER, FN_WFM, FN_BSM, FN_MG, FN_TXP, FN_FILT, FN_ZOOM, FN_SQL, FN_SETT,
-    FN_RIT, FN_XIT, FN_NR, FN_AGC, FN_COMP, FN_CESSB, FN_LCUT, FN_DEC, FN_COUNT
+    FN_RIT, FN_XIT, FN_NR, FN_AGC, FN_COMP, FN_CESSB, FN_LCUT, FN_DEC, FN_MSG, FN_BCN, FN_COUNT
 };
 enum { KEYSET_PHONE, KEYSET_CW, KEYSET_DATA, KEYSET_COUNT };
 #define KEY_PAGES 6
@@ -168,6 +176,9 @@ enum { KEYSET_PHONE, KEYSET_CW, KEYSET_DATA, KEYSET_COUNT };
 extern uint8_t soft_keys[KEYSET_COUNT][KEY_SLOTS];
 void settings_default_keys(int set);
 int settings_save_keys(void);           /* <0 on EEPROM error */
+/* Own: CW messages at EEPROM 0x1C00, 64 bytes each; '*' stands for the call sign. */
+void settings_read_message(int i, char out[MSG_LEN + 1]);
+int settings_write_message(int i, const char *s);
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

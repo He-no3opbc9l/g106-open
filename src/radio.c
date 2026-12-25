@@ -72,7 +72,7 @@ static void draw_caption(void)
     lcd_text_f(&font8, (128 - lcd_text_width(&font8, t)) / 2, 49 + (15 - font8.height) / 2, t, false);
 }
 
-typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS } ui_state_t;
+typedef enum { UI_MAIN, UI_MW, UI_MC, UI_VER, UI_MSGBOX, UI_EDIT, UI_FM, UI_CSN, UI_MENU, UI_TXCAL, UI_DEBUG, UI_KEYS, UI_MSG } ui_state_t;
 
 /* Bilingual string pair (EN / RU). */
 typedef struct { const char *s[LANG_COUNT]; } lstr_t;
@@ -97,6 +97,7 @@ typedef struct {
                                        "%c" = 0 shown as "OFF"/"ВЫКЛ", else value - 1 in dB,
                                        "%H" = integer Hz / Гц,
                                        "%M" = integer ms / мс,
+                                       "%S" = integer s / с,
                                        "%W" = integer WPM / зн/м */
     const char *const *names;       /* EN value names indexed by value */
     const char *const *names_ru;    /* RU value names (NULL = use names) */
@@ -216,6 +217,11 @@ static const setting_t set_tune_push = {0, 1, "TUNE PUSH:", NULL, tune_push_name
 static const char *const region_names[] = {"REG 1", "REG 2", "REG 3"};
 static const char *const region_names_ru[] = {"РАЙОН 1", "РАЙОН 2", "РАЙОН 3"};
 static const setting_t set_region = {0, 2, "REGION:", NULL, region_names, region_names_ru, &band_region, 1, ST_OWN};
+/* Own: CW beacon: which message, pause after it. */
+static const char *const msg_names[MSG_COUNT] = {"M1", "M2", "M3", "M4", "M5", "M6"};
+static const setting_t set_beacon_msg = {0, MSG_COUNT - 1, "BEACON MSG:", NULL, msg_names, NULL, &beacon_msg, 1, ST_OWN};
+static const setting_t set_beacon_pause = {BEACON_PAUSE_MIN, BEACON_PAUSE_MAX, "BCN PAUSE:", "%S", NULL, NULL,
+                                           &beacon_pause, 2, ST_OWN};
 /* Own: UI language (English / Russian). */
 static const char *const lang_names[] = {"ENGLISH", "РУССКИЙ"};
 static const setting_t set_lang = {LANG_EN, LANG_RU, "LANGUAGE:", NULL, lang_names, NULL, &ui_lang, 1, ST_OWN};
@@ -267,6 +273,8 @@ static const struct { const char *label; lstr_t name; } key_fns[FN_COUNT] = {
     [FN_CESSB] = {"CESS", L("CESSB", "CESSB")},
     [FN_LCUT] = {"LCUT", L("LOW CUT", "НИЗК. СРЕЗ")},
     [FN_DEC] = {"DEC", L("CW DECODER", "ДЕКОДЕР")},
+    [FN_MSG] = {"MSG", L("CW MESSAGES", "СООБЩЕНИЯ")},
+    [FN_BCN] = {"BCN", L("CW BEACON", "МАЯК")},
 };
 
 static bool dirty = true;
@@ -1301,12 +1309,18 @@ static void draw_msgbox(void)
  * clears), F1 quits. Shown at boot instead of the brand line. */
 #define CSN_MAX 15
 #define CSN_CHARS 95
-static char csn_buf[CSN_MAX + 1];
+static char csn_buf[MSG_LEN + 1];
 static int csn_len, csn_base, csn_cur;
+static int csn_msg = -1;                /* own: CW message being edited, -1 = the call sign */
+static int msg_sel;                     /* own: cursor of the message list */
+static bool msg_changed = true;         /* own: read the messages from the EEPROM again */
 
 static void open_csn(void)
 {
-    settings_read_callsign(csn_buf);
+    if (csn_msg >= 0)
+        settings_read_message(csn_msg, csn_buf);
+    else
+        settings_read_callsign(csn_buf);
     csn_len = strlen(csn_buf);
     csn_base = 'A' - ' ';               /* stock starts the strip at 'A' */
     csn_cur = 0;
@@ -1321,13 +1335,26 @@ static char csn_char(int i)
 static void draw_csn(bool blink)
 {
     lcd_clear();
-    text_in_rect(TR("CALL SIGN EDITOR", "ПОЗЫВНОЙ"), 0, 0, 127, 8);
+    char title[32];
+    snprintf(title, sizeof title, TR("MESSAGE M%d", "СООБЩЕНИЕ M%d"), csn_msg + 1);
+    text_in_rect(csn_msg < 0 ? TR("CALL SIGN EDITOR", "ПОЗЫВНОЙ") : title, 0, 0, 127, 8);
     lcd_text_f(&font8, 0, 55, TR("QUIT", "ВЫХ."), false);
     lcd_text_f(&font8, 51, 55, TR("BACK", "СТЕР"), false);
     lcd_text_f(&font8, 104, 55, TR("SAVE", "СОХР"), false);
     lcd_hline(0, 127, 9, true);
     lcd_hline(0, 127, 53, true);
-    lcd_text_f(&font16, (128 - lcd_text_width(&font16, csn_buf)) / 2, 12, csn_buf, false);
+    if (csn_msg < 0) {
+        lcd_text_f(&font16, (128 - lcd_text_width(&font16, csn_buf)) / 2, 12, csn_buf, false);
+    } else {                            /* three lines of 21 characters, then a cursor */
+        for (int l = 0; l * 21 <= csn_len; l++) {
+            char line[22];
+            snprintf(line, sizeof line, "%s", csn_buf + l * 21);
+            int x = 1 + lcd_text_width(&font8, line);
+            lcd_text_f(&font8, 1, 11 + 9 * l, line, false);
+            if (csn_len < l * 21 + 21)
+                lcd_hline(x, x + 4, 18 + 9 * l, true);
+        }
+    }
     for (int i = 0; i < 10; i++) {
         char c[2] = {csn_char(i), 0};
         lcd_text_f(&font8, 4 + 12 * i, 39, c, false);
@@ -1338,23 +1365,32 @@ static void draw_csn(bool blink)
     }
 }
 
+static void csn_close(void)
+{
+    if (csn_msg >= 0) {                 /* back to the message list, which keeps menu_back */
+        state = UI_MSG;
+        return;
+    }
+    state = menu_back ? UI_MENU : UI_MAIN;
+    menu_back = false;
+}
+
 static void csn_key(int code)
 {
     if (code == KEY_F1) {
-        state = menu_back ? UI_MENU : UI_MAIN;
-        menu_back = false;
+        csn_close();
     } else if (code == KEY_F2 || code == KEY_F3) {
         if (csn_len > 0)
             csn_buf[--csn_len] = 0;
     } else if (code == KEY_TUNE_PUSH) {
-        if (csn_len < CSN_MAX) {
+        if (csn_len < (csn_msg < 0 ? CSN_MAX : MSG_LEN)) {
             csn_buf[csn_len++] = csn_char(csn_cur);
             csn_buf[csn_len] = 0;
         }
     } else if (code == KEY_F4) {
-        state = menu_back ? UI_MENU : UI_MAIN;
-        menu_back = false;
-        if (settings_write_callsign(csn_buf) < 0)
+        csn_close();
+        msg_changed = true;
+        if ((csn_msg < 0 ? settings_write_callsign(csn_buf) : settings_write_message(csn_msg, csn_buf)) < 0)
             msgbox(TR("ERROR", "ОШИБКА"), TR("CAN'T SAVE!", "НЕ СОХРАНИТЬ!"));
     }
 }
@@ -1512,6 +1548,8 @@ static void setting_text(const setting_t *s, int val, char *v, size_t n)
         snprintf(v, n, "%d %s", val, TR("Hz", "Гц"));
     else if (!strcmp(s->fmt, "%M"))
         snprintf(v, n, "%d %s", val, TR("ms", "мс"));
+    else if (!strcmp(s->fmt, "%S"))
+        snprintf(v, n, "%d %s", val, TR("s", "с"));
     else if (!strcmp(s->fmt, "%W"))
         snprintf(v, n, "%d %s", val, TR("WPM", "зн/м"));
     else
@@ -1902,7 +1940,7 @@ static void draw_txcal(void)
  * category list (CI-V 1D 01 jumps directly to CALIBRATION). PTT / CAT PTT transmit from the menu
  * (not in CW), so MIC GAIN / EQ / COMP / TX POWER / FILTER can be tuned while talking. ---- */
 struct mcat;
-typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS } mi_kind_t;
+typedef enum { MI_SUB, MI_SET, MI_PREAMP, MI_QSK, MI_BEEP, MI_BANDS, MI_CSN, MI_VER, MI_TXCAL, MI_RESET, MI_KEYS, MI_MSG } mi_kind_t;
 typedef struct {
     lstr_t label;
     mi_kind_t kind;
@@ -1975,6 +2013,9 @@ static const mitem_t mi_cw[] = {
     {L("QSK DELAY", "ЗАД. QSK"), MI_SET, &set_qsk_time},
     {L("DECODER", "ДЕКОДЕР"), MI_SET, &set_cw_dec},
     {L("DEC LEVEL", "ПОРОГ ДЕК."), MI_SET, &set_cw_dec_lvl},
+    {L("MESSAGES", "СООБЩЕНИЯ"), MI_MSG, NULL},
+    {L("BEACON MSG", "ТЕКСТ МАЯКА"), MI_SET, &set_beacon_msg},
+    {L("BEACON PAUSE", "ПАУЗА МАЯКА"), MI_SET, &set_beacon_pause},
 };
 static const mcat_t cat_cw = MCAT("CW", "CW", mi_cw);
 
@@ -2082,7 +2123,7 @@ static const mitem_t *menu_item(void)
 static bool menu_opens(const mitem_t *it)
 {
     return it->kind == MI_SUB || it->kind == MI_CSN || it->kind == MI_VER || it->kind == MI_TXCAL ||
-           it->kind == MI_RESET || it->kind == MI_KEYS;
+           it->kind == MI_RESET || it->kind == MI_KEYS || it->kind == MI_MSG;
 }
 
 static bool menu_is_toggle(const mitem_t *it)
@@ -2431,6 +2472,159 @@ static void keys_dial(int d)
         sk_pos = ((sk_pos + d) % KEY_SLOTS + KEY_SLOTS) % KEY_SLOTS;
 }
 
+/* ---- CW messages and beacon (own). MSG soft key / SETTINGS > CW > MESSAGES: list of the messages,
+ * TUNE push / F4 = send, F2 = edit (call sign editor), F1 = back. '*' in a text = the call sign. Only
+ * in CW / CWR. The beacon repeats one message with a pause and stops on any key, a paddle, PTT or a
+ * change of frequency or mode; it never survives a power cycle. ---- */
+static bool beacon_on;
+static bool beacon_wait;                /* message done, pause running */
+static uint32_t beacon_at, beacon_freq;
+static int beacon_mode;
+static int msg_playing;
+
+/* Text of message i, cached (the list redraws several times a second). */
+static const char *msg_text(int i)
+{
+    static char text[MSG_COUNT][MSG_LEN + 1];
+    if (msg_changed) {
+        for (int k = 0; k < MSG_COUNT; k++)
+            settings_read_message(k, text[k]);
+        msg_changed = false;
+    }
+    return text[i];
+}
+
+static bool is_cw(int mode)
+{
+    return mode == MODE_CW || mode == MODE_CWR;
+}
+
+static void msg_stop(void)
+{
+    beacon_on = false;
+    keyer_stop();
+}
+
+/* Queue message i for the keyer; false (with a popup) if it cannot be sent. */
+static bool msg_send(int i)
+{
+    char call[16], t[KEYER_TEXT_MAX + 1];
+    const char *raw = msg_text(i);
+    unsigned n = 0;
+    settings_read_callsign(call);
+    state = UI_MAIN;
+    menu_back = false;
+    if (!is_cw(cur()->mode)) {
+        popup(TR("ONLY IN CW", "ТОЛЬКО В CW"));
+        return false;
+    }
+    if (!raw[0]) {
+        popup(TR("EMPTY MESSAGE", "НЕТ ТЕКСТА"));
+        return false;
+    }
+    if (strchr(raw, '*') && !call[0]) {
+        popup(TR("SET CALL SIGN", "НЕТ ПОЗЫВНОГО"));
+        return false;
+    }
+    for (const char *p = raw; *p; p++) {
+        const char *s = *p == '*' ? call : (char[2]){*p, 0};
+        unsigned l = strlen(s);
+        if (n + l > KEYER_TEXT_MAX)
+            break;
+        memcpy(t + n, s, l);
+        n += l;
+    }
+    t[n] = 0;
+    panel_until = popup_until = 0;
+    msg_playing = i;
+    keyer_send(t);
+    return true;
+}
+
+static void beacon_toggle(void)
+{
+    if (beacon_on) {
+        msg_stop();
+        return;
+    }
+    beacon_freq = cur()->freq;
+    beacon_mode = cur()->mode;
+    beacon_wait = false;
+    beacon_on = msg_send(beacon_msg);
+}
+
+static void beacon_poll(uint32_t now)
+{
+    if (keyer_sending() && (state != UI_MAIN || !is_cw(cur()->mode)))
+        msg_stop();
+    if (!beacon_on)
+        return;
+    if (keyer_send_aborted() || state != UI_MAIN || cur()->freq != beacon_freq || cur()->mode != beacon_mode) {
+        msg_stop();
+        dirty = true;
+    } else if (keyer_sending() || txing) {
+        beacon_wait = false;
+    } else if (!beacon_wait) {
+        beacon_wait = true;
+        beacon_at = now + beacon_pause * 1000u;
+    } else if ((int32_t)(now - beacon_at) >= 0) {
+        beacon_wait = false;
+        beacon_on = msg_send(beacon_msg);
+    }
+}
+
+/* Line 2 while a message is sent (the text up to the character being sent) or the beacon waits. */
+static bool msg_line(char *t, size_t n)
+{
+    if (keyer_sending()) {
+        int pos, room = memory_mode() || offset_on() ? 9 : 17;
+        const char *s = keyer_text(&pos);
+        snprintf(t, n, "M%d %.*s", msg_playing + 1, pos < room ? pos : room, s + (pos < room ? 0 : pos - room));
+        return true;
+    }
+    if (beacon_on) {
+        int left = beacon_wait ? (int)(beacon_at - millis() + 999) / 1000 : beacon_pause;
+        snprintf(t, n, "BCN M%d %d%s", beacon_msg + 1, left < 0 ? 0 : left, TR("s", "с"));
+        return true;
+    }
+    return false;
+}
+
+static void draw_msg_list(void)
+{
+    char t[24];
+    lcd_clear();
+    draw_list_title(TR("CW MESSAGES", "СООБЩЕНИЯ CW"), msg_sel + 1, MSG_COUNT);
+    int top = msg_sel < MENU_ROWS ? 0 : msg_sel - MENU_ROWS + 1;
+    for (int r = 0; r < MENU_ROWS; r++) {
+        int i = top + r, y = 9 + 9 * r;
+        bool on = i == msg_sel;
+        const char *s = msg_text(i);
+        snprintf(t, sizeof t, "M%d %.16s", i + 1, s[0] ? s : "----");
+        if (on)
+            lcd_fill(0, y, 122, y + 8, true);
+        lcd_text_f(&font8, 3, y + 1, t, on);
+    }
+    draw_scrollbar_at(9, top, MSG_COUNT, MENU_ROWS);
+    draw_menu_footer(TR("BACK", "НАЗ."), TR("EDIT", "ИЗМ."), NULL, TR("SEND", "ПЕРЕД."));
+}
+
+static void msg_key(int code, bool lng)
+{
+    if (code == KEY_F1 || (lng && code == KEY_TUNE_PUSH)) {
+        state = menu_back ? UI_MENU : UI_MAIN;
+        menu_back = false;
+    } else if (lng) {
+        return;
+    } else if (code == KEY_F2) {
+        csn_msg = msg_sel;
+        open_csn();
+    } else if (code == KEY_F4 || code == KEY_TUNE_PUSH) {
+        beacon_on = false;
+        msg_send(msg_sel);
+    }
+}
+
 static void menu_end_edit(bool save)
 {
     menu_editing = false;
@@ -2483,8 +2677,13 @@ static void menu_activate(void)
     case MI_KEYS:
         open_keys();
         break;
+    case MI_MSG:
+        menu_back = true;
+        state = UI_MSG;
+        break;
     case MI_CSN:
         menu_back = true;
+        csn_msg = -1;
         open_csn();
         break;
     case MI_VER:
@@ -2711,6 +2910,7 @@ static void softkey(int k, bool lng)
     case FN_KM: open_edit(&set_key_mode); break;
     case FN_IMB: open_edit(&set_iambic); break;
     case FN_CSN:
+        csn_msg = -1;
         open_csn();
         break;
     case FN_SPL: wp.flags ^= WP_FLAG_SPLIT; break;
@@ -2753,6 +2953,11 @@ static void softkey(int k, bool lng)
     case FN_CESSB: open_edit(&set_cessb); break;
     case FN_LCUT: open_edit(&set_low_cut); break;
     case FN_DEC: open_edit(&set_cw_dec); break;
+    case FN_MSG:
+        menu_back = false;
+        state = UI_MSG;
+        break;
+    case FN_BCN: beacon_toggle(); break;
     default: break;
     }
     if (state != UI_MAIN)
@@ -2995,8 +3200,11 @@ static void draw(void)
         lcd_flush();
         return;
     }
-    if (state == UI_KEYS) {
-        draw_keys(blink);
+    if (state == UI_KEYS || state == UI_MSG) {
+        if (state == UI_KEYS)
+            draw_keys(blink);
+        else
+            draw_msg_list();
         lcd_flush();
         return;
     }
@@ -3028,8 +3236,12 @@ static void draw(void)
 
     bool cwd = cwdec_shown(v->mode) && state != UI_MC && state != UI_MW && state != UI_EDIT && !stx;
     bool rit = offset_on() && state != UI_MW && state != UI_MC;
+    char ml[24];
+    bool sending = state == UI_MAIN && msg_line(ml, sizeof ml);
     if (popup_until && now < popup_until) {
         lcd_text_f(&font8, 3, 31, popup_text, false);
+    } else if (sending) {
+        lcd_text_f(&font8, 3, 31, ml, false);
     } else if (cwd) {
         draw_cwdec(rit ? draw_rit(true) : 3);
     } else {
@@ -3041,7 +3253,7 @@ static void draw(void)
         if (rit)
             draw_rit(false);
     }
-    draw_band_label(v, disp_mode != 2 && !cwd && !rit && !memory_mode() && state != UI_MW && state != UI_MC);
+    draw_band_label(v, disp_mode != 2 && !cwd && !rit && !sending && !memory_mode() && state != UI_MW && state != UI_MC);
 
     switch (state) {
     case UI_MW:
@@ -3067,7 +3279,7 @@ static void draw(void)
         } else if (disp_mode == 2) {
             /* Own: S-meter in BIG SCOPE too (above the spectrum at y 31; drops to y 42 whenever
              * line 2 is taken by a popup, CW decoder, RIT or MEMO tag). */
-            bool line2 = (popup_until && now < popup_until) || cwd || rit || memory_mode();
+            bool line2 = (popup_until && now < popup_until) || cwd || rit || sending || memory_mode();
             draw_smeter_at(line2 ? 42 : 31);
             draw_scope(63, line2 ? 15 : 26);
         } else {
@@ -3140,6 +3352,8 @@ static void handle_key(int ev)
             csn_key(code);
     } else if (state == UI_KEYS) {
         keys_key(code, lng);
+    } else if (state == UI_MSG) {
+        msg_key(code, lng);
     } else if (state == UI_MW || state == UI_MC) {
         if (!lng)
             dialog_key(code);
@@ -3245,6 +3459,8 @@ static void tune(int d, uint32_t now)
         csn_dial(d);
     } else if (state == UI_KEYS) {
         keys_dial(d);
+    } else if (state == UI_MSG) {
+        msg_sel = ((msg_sel + d) % MSG_COUNT + MSG_COUNT) % MSG_COUNT;
     } else if (state == UI_MW) {
         dlg_ch = wrap_ch(dlg_ch + d);
     } else if (state == UI_MC) {
@@ -3341,11 +3557,15 @@ void radio_poll(void)
         /* CW (stock radio_trx_task + keyer): the paddles request TX, the keyer ramps the carrier
          * and stays "active" for the QSK time after the last element. PTT / CAT PTT only switch
          * to TX (as stock); the carrier comes from the key alone. */
-        bool req = keyer_request() && keyer_qsk();
+        if (want_tx && (beacon_on || keyer_sending()))
+            msg_stop();                 /* own: PTT takes over from a message / the beacon */
+        bool req = keyer_request() && (keyer_qsk() || keyer_sending());
         if ((want_tx || req) && !txing && state == UI_MAIN) {
             if (radio_tx_start(AUDIO_TX_CARRIER, -1) == 0)
                 keyer_set_ready(true);
-        } else if (txing && !want_tx && !keyer_active()) {
+            else
+                msg_stop();
+        } else if (txing && !want_tx && !keyer_active() && !keyer_sending()) {
             keyer_set_ready(false);
             radio_tx_stop();
         }
@@ -3357,6 +3577,8 @@ void radio_poll(void)
         radio_tx_stop();
     }
 
+    beacon_poll(now);
+
     static bool cat_shown;
     if (cat_link() != cat_shown) {
         cat_shown = !cat_shown;
@@ -3365,6 +3587,11 @@ void radio_poll(void)
 
     int ev;
     while ((ev = input_key_event()) >= 0) {
+        if (beacon_on || keyer_sending()) {     /* any key stops a message / the beacon */
+            msg_stop();
+            dirty = true;
+            continue;
+        }
         if (txing && state != UI_TXCAL) /* keys are ignored in TX (not in TX IQ CAL, as stock) */
             continue;
         if ((wp.flags & WP_FLAG_BEEP) && !txing)

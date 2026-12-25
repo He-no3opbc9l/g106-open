@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <string.h>
 #include "stm32f4.h"
 #include "audio.h"
 #include "beep.h"
@@ -25,6 +26,12 @@ static int hang_extra;                  /* +0x3C 10 ms after it */
 static int elem;                        /* +0x48 current / next element */
 static int mem;                         /* +0x4C opposite paddle remembered */
 static bool key_flag;                   /* sidetone / carrier state last sent out */
+
+/* Own: text being sent (messages, beacon). */
+static char msg[KEYER_TEXT_MAX + 1];
+static int msg_pos;
+static const char *msg_el = "";         /* elements of the current character still to send */
+static volatile bool msg_on, msg_aborted;
 
 void keyer_init(void)
 {
@@ -91,6 +98,8 @@ void keyer_enable(bool on)
     reset_state();
     request = false;
     ready = false;
+    if (!on)
+        msg_on = false;                 /* a text queued just before enabling is kept */
     enabled = on;
 }
 
@@ -145,10 +154,115 @@ static void start_dash(void)
     gap_cnt = (int)dot_ms + 5;
 }
 
+static const char *morse(char c)
+{
+    static const char *const alnum[] = {
+        "-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----.",
+        ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---", "-.-", ".-..", "--",
+        "-.", "---", ".--.", "--.-", ".-.", "...", "-", "..-", "...-", ".--", "-..-", "-.--", "--..",
+    };
+    static const struct { char c; const char *m; } punct[] = {
+        {'.', ".-.-.-"}, {',', "--..--"}, {'?', "..--.."}, {'/', "-..-."}, {'=', "-...-"},
+        {'+', ".-.-."}, {'-', "-....-"},
+    };
+    if (c >= '0' && c <= '9')
+        return alnum[c - '0'];
+    if (c >= 'A' && c <= 'Z')
+        return alnum[c - 'A' + 10];
+    if (c >= 'a' && c <= 'z')
+        return alnum[c - 'a' + 10];
+    for (unsigned i = 0; i < sizeof punct / sizeof punct[0]; i++)
+        if (punct[i].c == c)
+            return punct[i].m;
+    return "";
+}
+
+void keyer_send(const char *text)
+{
+    __disable_irq();
+    strncpy(msg, text, KEYER_TEXT_MAX);
+    msg_pos = 0;
+    msg_el = "";
+    on_cnt = gap_cnt = 0;
+    msg_aborted = false;
+    msg_on = msg[0] != 0;
+    __enable_irq();
+}
+
+void keyer_stop(void)
+{
+    msg_on = false;
+}
+
+bool keyer_sending(void)
+{
+    return msg_on;
+}
+
+const char *keyer_text(int *pos)
+{
+    *pos = msg_pos;
+    return msg;
+}
+
+bool keyer_send_aborted(void)
+{
+    return msg_aborted;
+}
+
+/* Next element of the text: 3 dots of silence after a character, 7 between words. */
+static void msg_next(void)
+{
+    while (!*msg_el) {
+        char c = msg[msg_pos];
+        if (!c) {
+            msg_on = false;
+            return;
+        }
+        msg_pos++;
+        if (c == ' ') {
+            gap_cnt = (int)(4 * dot_ms);        /* + the 3 dots after the last character */
+            return;
+        }
+        msg_el = morse(c);
+    }
+    if (*msg_el++ == '.')
+        start_dot();
+    else
+        start_dash();
+    if (!*msg_el)
+        gap_cnt += (int)(2 * dot_ms);
+}
+
 void keyer_tick_1ms(void)
 {
     if (!enabled)
         return;
+
+    if (msg_on) {
+        if (~GPIOA->IDR & (1u << PIN_DOT | 1u << PIN_DASH)) {
+            msg_on = false;                     /* the operator takes over */
+            msg_aborted = true;
+            on_cnt = gap_cnt = mem = 0;
+            elem = ELEM_NONE;
+        } else if (!ready) {
+            request = true;
+            return;
+        } else {
+            if (on_cnt == 0 && gap_cnt == 0)
+                msg_next();
+            key = on_cnt > 0;
+            if (on_cnt > 0)
+                on_cnt--;
+            else if (gap_cnt > 0)
+                gap_cnt--;
+            hang_cnt = hang_ms;
+            hang_extra = 10;
+            elem = ELEM_NONE;
+            key_out(key, 1);
+            return;
+        }
+    }
 
     int p = (~GPIOA->IDR >> PIN_DOT & 1) | ((~GPIOA->IDR >> PIN_DASH & 1) << 1);
     /* QSK on: wait for the T/R switching, the element starts later. QSK off: the key never requests

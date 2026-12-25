@@ -34,7 +34,7 @@ enum { ENC_TUNE, ENC_AUX, ENC_COUNT };
 #define KEY_LONG          0x4000
 #define KEY_CODE(ev)      ((ev) & 0x0FFF)
 #define LONG_PRESS_MS     1000
-#define TUNE_LONG_PRESS_MS 500          /* own: tuning encoder push (step cursor left) */
+#define TUNE_LONG_PRESS_MS 500          /* own: tuning encoder push (RIT / step cursor) */
 
 void input_init(void);
 void input_tick_1ms(void);              /* call from SysTick */

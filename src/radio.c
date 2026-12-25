@@ -5,10 +5,13 @@
  *                 (550 kHz .. 30 MHz), ignored when locked;
  *                 memory mode: next/previous stored channel;
  *                 while the soft-key panel is open it selects the page (1..5)
- *   tune push: step digit cursor right over Hz / kHz (own; stock: open/close the soft-key panel), long 0.5 s: left
+ *   tune push: step digit cursor right over Hz / kHz (own; stock: open/close the soft-key panel), long 0.5 s: RIT
+ *              on / off (own); SETTINGS > SYSTEM > TUNE PUSH swaps the two. With RIT on the dial turns the
+ *              receive offset (10 Hz steps, +-9.99 kHz) and the other press zeroes it
  *   aux encoder: volume 0..46 (stock curve)
  *   MODE short: next enabled mode (LSB L-D USB U-D CW NFM AM)   MODE long: preamp on/off
  *   BAND-/BAND+ short: band slot (memory mode: channel) down/up   long: step digit left/right
+ *              (own: SETTINGS > SYSTEM > BAND PUSH swaps short and long)
  *   BAND- + BAND+: lock      volume push: PB0 toggle (stock), long 1 s: SETTINGS menu (own)
  *   F1..F4: soft keys of the current page; the first press only opens the panel (stock);
  *           page 6 (own): FILT = RX/TX audio filter of the current mode (SSB, DATA, AM 2.0..6.0 kHz,
@@ -200,6 +203,13 @@ static const setting_t set_nr_level = {1, NR_LEVEL_MAX, "NR LEVEL:", "%d", NULL,
 /* Own: band label on the main screen; AUTO MODE = mode by band plan segment (bandplan.c). */
 static const setting_t set_band_label = {0, 1, "BAND LABEL:", NULL, onoff_names, onoff_names_ru, &band_label, 1, ST_OWN};
 static const setting_t set_auto_mode = {0, 1, "AUTO MODE:", NULL, onoff_names, onoff_names_ru, &auto_mode, 1, ST_OWN};
+/* Own: what a short press of BAND-/BAND+ and of the tuning encoder does; holding does the other one. */
+static const char *const band_push_names[] = {"BAND", "CURSOR"};
+static const char *const band_push_names_ru[] = {"ДИАП.", "КУРСОР"};
+static const setting_t set_band_push = {0, 1, "BAND PUSH:", NULL, band_push_names, band_push_names_ru, &band_push, 1, ST_OWN};
+static const char *const tune_push_names[] = {"CURSOR", "RIT"};
+static const char *const tune_push_names_ru[] = {"КУРСОР", "RIT"};
+static const setting_t set_tune_push = {0, 1, "TUNE PUSH:", NULL, tune_push_names, tune_push_names_ru, &tune_push, 1, ST_OWN};
 /* Own: UI language (English / Russian). */
 static const char *const lang_names[] = {"ENGLISH", "РУССКИЙ"};
 static const setting_t set_lang = {LANG_EN, LANG_RU, "LANGUAGE:", NULL, lang_names, NULL, &ui_lang, 1, ST_OWN};
@@ -326,6 +336,41 @@ static void apply_pb0(void)
     GPIOB->MODER = (GPIOB->MODER & ~3u) | 1u;
 }
 
+/* Own RIT: receive offset from the dial frequency, TX stays on the dial. While it is on the tune
+ * encoder turns the offset; switching it off zeroes it, and it is never stored. It belongs to the
+ * VFO / memory channel, frequency and mode it was switched on with: apply_freq() drops it as soon as
+ * any of them changes (band, mode, A/B, V/M, CAT). */
+#define RIT_MAX  9990
+#define RIT_STEP 10
+static bool rit_on;
+static int32_t rit_hz;                       /* 0 while RIT is off */
+static const vfo_t *rit_vfo;
+static vfo_t rit_ref;
+static int rit_ch;
+
+static void rit_off(void)
+{
+    rit_on = false;
+    rit_hz = 0;
+}
+
+static void rit_toggle(void)
+{
+    bool on = !rit_on;
+    rit_off();
+    rit_on = on;
+    rit_vfo = cur();
+    rit_ref = *cur();
+    rit_ch = wp.mem_ch;
+}
+
+static void rit_check(void)
+{
+    if (rit_on && (rit_vfo != cur() || rit_ref.freq != cur()->freq || rit_ref.mode != cur()->mode ||
+                   (memory_mode() && rit_ch != wp.mem_ch)))
+        rit_off();
+}
+
 /* LO offset per mode in RX, as stock radio_trx_task: CW -tone, CWR +tone, AM +100 Hz;
  * NFM (own) +100 Hz too, so an unmodulated carrier is not taken out by the DC block. */
 static bool txing;
@@ -343,11 +388,11 @@ static int32_t lo_offset(void)
     if (txing)
         return 0;                       /* TX: carrier exactly on the dial frequency */
     switch (cur()->mode) {
-    case MODE_CW: return -stock_settings.cw_tone;
-    case MODE_CWR: return stock_settings.cw_tone;
+    case MODE_CW: return rit_hz - stock_settings.cw_tone;
+    case MODE_CWR: return rit_hz + stock_settings.cw_tone;
     case MODE_AM:
-    case MODE_NFM: return 100;
-    default: return 0;
+    case MODE_NFM: return rit_hz + 100;
+    default: return rit_hz;
     }
 }
 
@@ -445,6 +490,7 @@ static void apply_txiq(void)
 
 static void apply_freq(void)
 {
+    rit_check();
     apply_txiq();
     rf_set_freq_lo(txing ? tx_freq() : cur()->freq, lo_offset());
     if (!memory_mode())
@@ -792,6 +838,7 @@ static void apply_keyer(void);
 /* Everything that follows the stored settings (boot, factory reset from SETTINGS). */
 static void apply_settings(void)
 {
+    rit_off();
     if (memory_mode()) {
         int ch = memory_find(wp.mem_ch, 0);
         if (ch < 0)
@@ -961,8 +1008,8 @@ static void cwdec_poll(uint32_t now)
 
 /* Decoded text on the VFO B line (y 31), newest character on the right end; speed at the right
  * edge, drawn inverted while the detector sees the key down (tuning aid). In memory mode the
- * "MEMO" tag keeps x >= 85 and the speed is not shown. */
-static void draw_cwdec(void)
+ * "MEMO" tag keeps x >= 85 and the speed is not shown. The text starts at `left` or later. */
+static void draw_cwdec(int left)
 {
     char t[CWDEC_TEXT_N + 1];
     int right = 127;
@@ -978,7 +1025,7 @@ static void draw_cwdec(void)
     } else {
         right = 83;
     }
-    int n = cwdec_text(t, (right - 3 + 1) / 6);
+    int n = cwdec_text(t, (right - left + 1) / 6);
     lcd_text_f(&font8, right + 1 - n * 6, 31, t, false);
 }
 
@@ -1079,8 +1126,8 @@ static void draw_scope(int bottom, int height)
 {
     static uint32_t marker_freq;
     static int marker_left;
-    if (cur()->freq != marker_freq) {
-        marker_freq = cur()->freq;
+    if (cur()->freq + rit_hz != marker_freq) {
+        marker_freq = cur()->freq + rit_hz;
         marker_left = 50;
     }
     const uint16_t *raw = spectrum_columns();
@@ -1864,6 +1911,8 @@ static const mitem_t mi_sys[] = {
     {L("KEY BEEP", "ЗВУК КНОП."), MI_BEEP, NULL},
     {L("BANDS", "ДИАПАЗОНЫ"), MI_BANDS, NULL},
     {L("AUTO MODE", "АВТОМОДУЛЯЦИЯ"), MI_SET, &set_auto_mode},
+    {L("BAND PUSH", "НАЖАТИЕ BAND"), MI_SET, &set_band_push},
+    {L("TUNE PUSH", "НАЖАТИЕ TUNE"), MI_SET, &set_tune_push},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},
     {L("VERSION", "О ПРОШИВКЕ"), MI_VER, NULL},
     {L("FACTORY RESET", "СБРОС НАСТРОЕК"), MI_RESET, NULL},
@@ -2702,6 +2751,20 @@ static void draw_band_label(const vfo_t *v, bool line2)
         lcd_text_f(&font8, 128 - w, 31, t, false);
 }
 
+/* Own: RIT offset on line 2. With the CW decoder a short form at the left end ("R+0.12", the text
+ * follows it), in memory mode in place of the other VFO (the MEMO tag has the right end), else at the
+ * right end next to the other VFO. Returns the first free column after the short form. */
+static int draw_rit(bool cwd)
+{
+    char t[16];
+    int a = rit_hz < 0 ? -rit_hz : rit_hz;
+    snprintf(t, sizeof t, "%s%c%d.%02d", cwd ? "R" : "RIT", rit_hz < 0 ? '-' : '+', a / 1000, a / 10 % 100);
+    int w = lcd_text_width(&font8, t);
+    int x = cwd || memory_mode() ? 3 : 128 - w;
+    lcd_text_f(&font8, x, 31, t, false);
+    return x + w + 3;
+}
+
 static void draw(void)
 {
     char s[12];
@@ -2763,19 +2826,24 @@ static void draw(void)
     if (nr_active(v->mode) && state != UI_MC)  /* own: NR on, small tag over the VFO letter */
         lcd_text_f(&font6, 2, 11, "NR", false);
     lcd_text_f(&font8, 3, 19, vi ? "B" : "A", false);
-    draw_main_freq(v->freq, state == UI_MAIN || state == UI_MSGBOX ? step_pos() : -1);
+    draw_main_freq(v->freq, (state == UI_MAIN || state == UI_MSGBOX) && !rit_on ? step_pos() : -1);
 
     bool cwd = cwdec_shown(v->mode) && state != UI_MC && state != UI_MW && state != UI_EDIT && !stx;
+    bool rit = rit_on && state != UI_MW && state != UI_MC;
     if (popup_until && now < popup_until) {
         lcd_text_f(&font8, 3, 31, popup_text, false);
     } else if (cwd) {
-        draw_cwdec();
-    } else if (disp_mode != 2) {
-        lcd_text_f(&font8, 3, 31, vi ? "A " : "B ", false);
-        fmt_freq(s, wp.vfo[!vi].freq);
-        lcd_text_f(&font8, 16, 31, s, false);
+        draw_cwdec(rit ? draw_rit(true) : 3);
+    } else {
+        if (disp_mode != 2 && !(rit && memory_mode())) {
+            lcd_text_f(&font8, 3, 31, vi ? "A " : "B ", false);
+            fmt_freq(s, wp.vfo[!vi].freq);
+            lcd_text_f(&font8, 16, 31, s, false);
+        }
+        if (rit)
+            draw_rit(false);
     }
-    draw_band_label(v, disp_mode != 2 && !cwd && !memory_mode() && state != UI_MW && state != UI_MC);
+    draw_band_label(v, disp_mode != 2 && !cwd && !rit && !memory_mode() && state != UI_MW && state != UI_MC);
 
     switch (state) {
     case UI_MW:
@@ -2800,8 +2868,8 @@ static void draw(void)
             draw_panel();
         } else if (disp_mode == 2) {
             /* Own: S-meter in BIG SCOPE too (above the spectrum at y 31; drops to y 42 whenever
-             * line 2 is taken by a popup, CW decoder or MEMO tag). */
-            bool line2 = (popup_until && now < popup_until) || cwd || memory_mode();
+             * line 2 is taken by a popup, CW decoder, RIT or MEMO tag). */
+            bool line2 = (popup_until && now < popup_until) || cwd || rit || memory_mode();
             draw_smeter_at(line2 ? 42 : 31);
             draw_scope(63, line2 ? 15 : 26);
         } else {
@@ -2887,9 +2955,10 @@ static void handle_key(int ev)
         }
     } else if (code == KEY_BAND_DOWN || code == KEY_BAND_UP) {
         int dir = code == KEY_BAND_UP ? 1 : -1;
-        if (lng) {
+        if (lng != (band_push != 0)) {          /* own BAND PUSH: short and long swapped */
             int p = step_pos() - dir;           /* BAND- long: one place to the left */
-            step_set(p < 0 ? STEP_10MHZ : p > STEP_10MHZ ? 0 : p);
+            if (!rit_on)                        /* RIT: the dial does not use the step */
+                step_set(p < 0 ? STEP_10MHZ : p > STEP_10MHZ ? 0 : p);
         } else if (memory_mode()) {
             memory_step(dir);
         } else {
@@ -2903,13 +2972,20 @@ static void handle_key(int ev)
             apply_pb0();
         }
     } else if (code == KEY_TUNE_PUSH) {
-        /* own (stock: open / close the soft-key panel, which F1..F4 open anyway): step digit cursor
-         * over Hz, the dot (0.5 kHz) and kHz only (never MHz): push = one place to the right (smaller
-         * step), hold 0.5 s = one place to the left, both wrap. A digit set to MHz by BAND long
-         * counts as beyond the left end: push goes to 100 kHz, hold wraps to 1 Hz. */
-        int p = step_pos();
-        p = p > STEP_100KHZ ? (lng ? STEP_1HZ : STEP_100KHZ) : p + (lng ? 1 : -1);
-        step_set(p < 0 ? STEP_100KHZ : p > STEP_100KHZ ? STEP_1HZ : p);
+        /* own (stock: open / close the soft-key panel, which F1..F4 open anyway): push = step digit
+         * cursor one place to the right (smaller step) over Hz, the dot (0.5 kHz) and kHz, wraps, never
+         * MHz (a digit set to MHz by BAND goes to 100 kHz); hold 0.5 s = RIT on / off. TUNE PUSH = RIT
+         * swaps them. While RIT is on the cursor press zeroes the offset instead. */
+        if (lng != (tune_push != 0)) {
+            rit_toggle();
+            apply_freq();
+        } else if (rit_on) {
+            rit_hz = 0;
+            apply_freq();
+        } else {
+            int p = step_pos();
+            step_set(p == STEP_1HZ || p > STEP_100KHZ ? STEP_100KHZ : p - 1);
+        }
     } else if (code == KEY_F1 || code == KEY_F2 || code == KEY_F3 || code == KEY_F4) {
         bool open = panel_until && millis() < panel_until;
         panel_until = millis() + PANEL_MS;
@@ -2972,6 +3048,10 @@ static void tune(int d, uint32_t now)
         panel_until = now + PANEL_MS;
     } else if (wp.flags & WP_FLAG_LOCK) {
         return;
+    } else if (rit_on) {
+        int32_t r = rit_hz + d * RIT_STEP;
+        rit_hz = r < -RIT_MAX ? -RIT_MAX : r > RIT_MAX ? RIT_MAX : r;
+        apply_freq();
     } else if (memory_mode()) {
         memory_step(d > 0 ? 1 : -1);
     } else {

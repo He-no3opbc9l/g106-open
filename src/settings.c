@@ -156,6 +156,7 @@ int settings_save_param2(void)
 #define OWN_MAGICH  0x48504F47u     /* "GOPH": v17, 64 bytes, CRC over 15 words (+ band label, AUTO MODE in word 10) */
 #define OWN_MAGICI  0x49504F47u     /* "GOPI": v18, 64 bytes, CRC over 15 words (+ 0.5 kHz step in word 11) */
 #define OWN_MAGICJ  0x4A504F47u     /* "GOPJ": v19, 64 bytes, CRC over 15 words (+ CESSB in word 11) */
+#define OWN_MAGICK  0x4B504F47u     /* "GOPK": v20, 64 bytes, CRC over 15 words (+ BAND PUSH, TUNE PUSH in word 11) */
 typedef struct {
     uint32_t magic;
     uint8_t preamp;             /* unused (was global preamp; now stock per-VFO / band in flags bit0) */
@@ -189,7 +190,8 @@ typedef struct {
     uint8_t auto_mode;          /* v17: mode by band plan segment 0 off / 1 on */
     uint8_t step_dot;           /* v18: 0.5 kHz tuning step, bit 0..2 = SSB / CW / AM+NFM (v12..v17: 0) */
     uint8_t cessb;              /* v19: controlled envelope SSB 0 off / 1.. = 0, 1.. dB (v12..v18: 0) */
-    uint8_t pad19[2];
+    uint8_t band_push;          /* v20: BAND-/BAND+ short press 0 band / 1 step cursor (v12..v19: 0) */
+    uint8_t tune_push;          /* v20: TUNE short press 0 step cursor / 1 RIT (v12..v19: 0) */
     uint32_t rsv[3];            /* free for later versions, 0 */
     uint32_t crc;               /* v12+: word 15 */
 } own_block_t;
@@ -222,6 +224,8 @@ uint8_t band_label;
 uint8_t auto_mode;
 uint8_t step_dot;
 uint8_t cessb_level;
+uint8_t band_push;
+uint8_t tune_push;
 
 static void own_defaults(void)
 {
@@ -251,6 +255,8 @@ static void own_defaults(void)
     auto_mode = 0;
     step_dot = 0;
     cessb_level = 0;
+    band_push = 0;
+    tune_push = 0;
 }
 
 /* Stored code of each NFM_DEV_*: 0 / 1 were 2.5 / 5 kHz before the steps between them came. */
@@ -258,12 +264,12 @@ static const uint8_t nfm_dev_code[NFM_DEV_COUNT] = {0, 2, 3, 1};
 
 int settings_save_own(void)
 {
-    own_block_t own = {OWN_MAGICJ, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
+    own_block_t own = {OWN_MAGICK, (uint8_t)(wp.vfo[wp.cur_vfo].flags & 1), filt_hi[FILT_SSB], (uint8_t)wp.page, scope_zoom,
                        {mic_eq[0], mic_eq[1], mic_eq[2]}, comp_level, mic_gain, agc_mode,
                        nfm_sql, lcd_contrast_lvl, {filt_hi[FILT_DATA], filt_hi[FILT_AM], filt_hi[FILT_NFM]}, am_drive,
                        freq_cal, (uint16_t)low_cut_hz, cw_dec, cw_dec_level, ssb_sql, sql_on, 0,
                        nr_on, nr_level, {0, 0}, {rx_eq[0], rx_eq[1], rx_eq[2]}, ui_lang, am_tx_type, nfm_dev_code[nfm_dev],
-                       band_label, auto_mode, step_dot, cessb_level, {0, 0}, {0}, 0};
+                       band_label, auto_mode, step_dot, cessb_level, band_push, tune_push, {0}, 0};
     own.crc = crc_words(&own, 15);
     return ee_write(EE_OWN, &own, sizeof own);
 }
@@ -420,7 +426,8 @@ int settings_load(void)
     const uint32_t *ow = (const uint32_t *)&own;
     bool own_ok = false;
     if (ee_read(EE_OWN, &own, sizeof own) == 0) {
-        bool v19 = own.magic == OWN_MAGICJ && crc_words(&own, 15) == ow[15];
+        bool v20 = own.magic == OWN_MAGICK && crc_words(&own, 15) == ow[15];
+        bool v19 = v20 || (own.magic == OWN_MAGICJ && crc_words(&own, 15) == ow[15]);
         bool v18 = v19 || (own.magic == OWN_MAGICI && crc_words(&own, 15) == ow[15]);
         bool v17 = v18 || (own.magic == OWN_MAGICH && crc_words(&own, 15) == ow[15]);
         bool v16 = v17 || (own.magic == OWN_MAGICG && crc_words(&own, 15) == ow[15]);
@@ -501,6 +508,10 @@ int settings_load(void)
             step_dot = own.step_dot & 7;
         if (v19)
             cessb_level = own.cessb <= CESSB_LEVEL_MAX ? own.cessb : 0;
+        if (v20) {
+            band_push = own.band_push & 1;
+            tune_push = own.tune_push & 1;
+        }
     }
     if (own_ok) {
         filt_hi[FILT_SSB] = own.ssb_filter_hi < 20 ? 20 : own.ssb_filter_hi <= 60 ? own.ssb_filter_hi : 27;

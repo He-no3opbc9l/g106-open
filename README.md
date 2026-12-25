@@ -71,7 +71,10 @@ Deliberate differences from stock:
 | | |
 |---|---|
 | VOLUME push long | hold 1 s opens the SETTINGS menu (short press = PB0 toggle as stock) |
-| TUNE push | step digit cursor (stock: opens the soft-key panel, which the F1..F4 keys open anyway): push = one place to the right (smaller step), hold 0.5 s = one place to the left, both wrap; only the Hz and kHz digits (1 Hz .. 100 kHz) and the dot between them, never MHz (BAND-/BAND+ long still reaches them) |
+| TUNE push | step digit cursor (stock: opens the soft-key panel, which the F1..F4 keys open anyway): push = one place to the right (smaller step), wraps, hold 0.5 s = RIT on / off; only the Hz and kHz digits (1 Hz .. 100 kHz) and the dot between them, never MHz (BAND-/BAND+ long still reaches them) |
+| RIT | receive offset ±9.99 kHz in 10 Hz steps, TX stays on the dial frequency: hold TUNE 0.5 s to switch it on, the dial then turns the offset (shown on the second line, `RIT+0.12` = kHz), a short push zeroes it, holding again switches it off. Changing band, mode, VFO or memory channel, or a frequency change by CAT, also switches it off; it is not stored. The CAT RIT command (`21`) does not control it |
+| TUNE PUSH | SETTINGS > SYSTEM: what the short TUNE push does, CURSOR (default) or RIT; holding does the other one |
+| BAND PUSH | SETTINGS > SYSTEM: what the short BAND-/BAND+ press does, BAND (default, as stock) or CURSOR (step cursor left / right); holding 1 s does the other one |
 | 0.5 kHz step | step cursor on the dot between kHz and Hz (between the 100 Hz and 1 kHz digits, TUNE push or BAND-/BAND+ long) = 500 Hz per detent; remembered per mode group like the other steps (stock firmware sees 100 Hz there) |
 | FILT | RX/TX audio filter, own width per mode group: SSB, DATA (L-D/U-D), AM 2.0–6.0 kHz, NFM 2.0–3.0 kHz; low cut 20 Hz (NFM 300 Hz); in CW it opens CWF (soft-key page 6) |
 | LOW CUT | common low cut (high-pass, 4th order) 50–400 Hz for all modes, RX and TX (default 50 Hz; NFM keeps its fixed 300 Hz cut below it) (SETTINGS > RX) |

@@ -149,6 +149,10 @@ extern uint8_t band_label;
 extern uint8_t auto_mode;
 /* Own: controlled envelope SSB on TX (cessb.h) (own block v19): 0 = off, 1.. = 0, 1, .. dB. */
 extern uint8_t cessb_level;
+/* Own: short press of BAND-/BAND+ (0 = band, 1 = step cursor) and of the tuning encoder (0 = step
+ * cursor, 1 = RIT); holding does the other one (own block v20). */
+extern uint8_t band_push;
+extern uint8_t tune_push;
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

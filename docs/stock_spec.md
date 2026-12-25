@@ -114,7 +114,7 @@ memory mode; key combo 0x406 toggles lock; 0x202 (tune push) -> 0x08031a98; othe
 | MODE 0x401 | next enabled mode (table 0x08038a54: CWR, NFM disabled) | toggle preamp (VFO flags bit0 -> PC9) |
 | BAND- 0x402 / BAND+ 0x404 | band slot -/+ (ham slots only unless FULL BAND), or memory ch in memory mode | step digit +1 / -1 (wraps 0..7; own firmware: also the kHz / Hz dot = 0.5 kHz) |
 | BAND- + BAND+ 0x406 | lock | |
-| tune push 0x202 | open / close soft-key panel (own firmware: step digit cursor right instead, Hz / kHz digits and the dot between them only) | (own, 0.5 s: step digit cursor left) |
+| tune push 0x202 | open / close soft-key panel (own firmware: step digit cursor right instead, Hz / kHz digits and the dot between them only) | (own, 0.5 s: RIT on / off; TUNE PUSH swaps short and long) |
 | vol push 0x204 | toggle flags bit7 -> PB0 | (own, 1 s: open SETTINGS menu) |
 | F1..F4 0x101 0x102 0x104 0x201 | soft key of current page; first press with the panel closed only opens it | second function (only QSK) |
 
@@ -494,3 +494,12 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
   to newest), so Q is negated around the call. The first version did not: no output at all with CESSB on.
   `make test-tx` checks the real chain of audio.c (level and sideband, LSB / USB, every level; needs qemu-arm).
 - Own block v19 "GOPJ": `cessb`, word 11 byte 1 (0 = off, default; 1..13 = 0..12 dB; 1 was "on" = 0 dB).
+
+## RIT and key assignment (own)
+
+- Stock has no RIT (CI-V `21` only stores the values, same here). `rit_on` / `rit_hz` in radio.c: added in `lo_offset()`,
+  so RX only; band filters and DAC follow the dial. +-9990 Hz, 10 Hz steps. `rit_check()` in `apply_freq()` drops it when
+  the VFO / memory channel, frequency or mode is no longer the one it was switched on with. Never stored.
+- BAND PUSH / TUNE PUSH (SETTINGS > SYSTEM) swap short and long press of BAND-/BAND+ (band, step cursor) and of the tuning
+  encoder (step cursor, RIT). With RIT on the encoder's cursor press zeroes the offset, the BAND cursor press does nothing.
+- Own block v20 "GOPK": `band_push`, `tune_push`, word 11 bytes 2 and 3 (0 = default, 1 = swapped).

@@ -210,6 +210,10 @@ static const setting_t set_band_push = {0, 1, "BAND PUSH:", NULL, band_push_name
 static const char *const tune_push_names[] = {"CURSOR", "RIT"};
 static const char *const tune_push_names_ru[] = {"КУРСОР", "RIT"};
 static const setting_t set_tune_push = {0, 1, "TUNE PUSH:", NULL, tune_push_names, tune_push_names_ru, &tune_push, 1, ST_OWN};
+/* Own: IARU region of the band plan. */
+static const char *const region_names[] = {"REG 1", "REG 2", "REG 3"};
+static const char *const region_names_ru[] = {"РАЙОН 1", "РАЙОН 2", "РАЙОН 3"};
+static const setting_t set_region = {0, 2, "REGION:", NULL, region_names, region_names_ru, &band_region, 1, ST_OWN};
 /* Own: UI language (English / Russian). */
 static const char *const lang_names[] = {"ENGLISH", "РУССКИЙ"};
 static const setting_t set_lang = {LANG_EN, LANG_RU, "LANGUAGE:", NULL, lang_names, NULL, &ui_lang, 1, ST_OWN};
@@ -1363,7 +1367,7 @@ static void setting_set(const setting_t *s, int v)
         cwdec_set_level(cw_dec_level);
     if (s == &set_nr || s == &set_nr_level)
         apply_nr();
-    if (s == &set_auto_mode && !memory_mode() && !txing)
+    if ((s == &set_auto_mode || s == &set_region) && !memory_mode() && !txing)
         radio_set_mode(auto_mode_for(0, cur()->freq, cur()->mode));
     if (s == &set_cw_tone || s == &set_key_speed || s == &set_key_mode || s == &set_iambic ||
         s == &set_cw_ratio || s == &set_qsk_time)
@@ -1911,6 +1915,7 @@ static const mitem_t mi_sys[] = {
     {L("KEY BEEP", "ЗВУК КНОП."), MI_BEEP, NULL},
     {L("BANDS", "ДИАПАЗОНЫ"), MI_BANDS, NULL},
     {L("AUTO MODE", "АВТОМОДУЛЯЦИЯ"), MI_SET, &set_auto_mode},
+    {L("REGION", "РАЙОН IARU"), MI_SET, &set_region},
     {L("BAND PUSH", "НАЖАТИЕ BAND"), MI_SET, &set_band_push},
     {L("TUNE PUSH", "НАЖАТИЕ TUNE"), MI_SET, &set_tune_push},
     {L("CALL SIGN", "ПОЗЫВНОЙ"), MI_CSN, NULL},

@@ -153,6 +153,8 @@ extern uint8_t cessb_level;
  * cursor, 1 = RIT); holding does the other one (own block v20). */
 extern uint8_t band_push;
 extern uint8_t tune_push;
+/* Own: IARU region of the band plan, 0..2 = Region 1..3 (own block v21). */
+extern uint8_t band_region;
 
 /* Returns 0 if the stock work params were valid (CRC ok), <0 if defaults were used. */
 int settings_load(void);

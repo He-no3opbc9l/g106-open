@@ -503,3 +503,8 @@ The setting is the deviation at 1 kHz: a loud 2.5 kHz tone peaks at 4.3 / 6.0 / 
 - BAND PUSH / TUNE PUSH (SETTINGS > SYSTEM) swap short and long press of BAND-/BAND+ (band, step cursor) and of the tuning
   encoder (step cursor, RIT). With RIT on the encoder's cursor press zeroes the offset, the BAND cursor press does nothing.
 - Own block v20 "GOPK": `band_push`, `tune_push`, word 11 bytes 2 and 3 (0 = default, 1 = swapped).
+
+## Band plan region (own)
+
+- Band plan: rows of `plan[]` have a region mask. Sources: IARU Region 2 plan (Sept 2020), Region 3 document R3-004 (3 Sept 2019).
+- Own block v21 "GOPL": `band_region` word 12 byte 0.
